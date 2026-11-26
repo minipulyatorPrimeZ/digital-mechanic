@@ -136,6 +136,42 @@ async def recognize_plate(request: Request):
         return JSONResponse({"error": f"Не удалось распознать номер: {e}"}, status_code=502)
 
 
+@app.post("/api/photo")
+async def photo(request: Request, vehicle_id: str, chat_id: str = "", session_id: str = ""):
+    """Фото дефекта: сохраняется в журнал машины, vision-модель описывает видимое — дальше агент ищет по руководству."""
+    from app import photos
+
+    v = get_vehicle(vehicle_id)
+    if not v:
+        raise HTTPException(404, "Машина не найдена")
+    data = await request.body()
+    if not data or len(data) > 15 * 1024 * 1024:
+        raise HTTPException(400, "Нужно фото до 15 МБ")
+    try:
+        name, img = await run_in_threadpool(photos.save, data, vehicle_id)
+        desc = await run_in_threadpool(photos.describe, img, v.engine_model)
+    except Exception as e:
+        log.exception("photo")
+        return JSONResponse({"error": f"Не удалось разобрать фото: {e}"}, status_code=502)
+    url = f"/api/photo/{vehicle_id}/{name}.jpg"
+    c = agent.CHATS.get(chat_id)
+    if c and c.vehicle.vehicle_id == vehicle_id:
+        c.photos.append({"url": url, "summary": desc["summary"], "session_id": session_id or c.session_id})
+    audit.event("photo", vehicle_id, session_id or None, {"url": url, **desc}, chat_id or None)
+    return {"url": url, **desc}
+
+
+@app.get("/api/photo/{vehicle_id}/{name}.jpg")
+def photo_file(vehicle_id: str, name: str):
+    # машина — только из справочника парка, имя — только буквы, цифры и дефис: путь за пределы var/photos не собрать
+    if not get_vehicle(vehicle_id) or not name.replace("-", "").isalnum():
+        raise HTTPException(404, "Нет такого фото")
+    p = settings.var_dir / "photos" / vehicle_id / f"{name}.jpg"
+    if not p.exists():
+        raise HTTPException(404, "Нет такого фото")
+    return FileResponse(p, media_type="image/jpeg")
+
+
 # ------------------------------------------------------------------ чат (SSE)
 
 

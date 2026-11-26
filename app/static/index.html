@@ -11,7 +11,7 @@
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-title" content="Механик">
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
-  <link rel="stylesheet" href="/static/style.css?v=26">
+  <link rel="stylesheet" href="/static/style.css?v=29">
 </head>
 <body>
   <header class="top">
@@ -64,6 +64,7 @@
         <div id="suggestions" class="suggestions"></div>
         <form id="chat-form" autocomplete="off">
           <textarea id="chat-input" rows="1" placeholder="Вопрос по машине или руководству…" disabled></textarea>
+          <label class="icon icon-photo" id="btn-photo" title="Фото дефекта: снимите узел — агент подскажет, как проверить">📷<input type="file" id="defect-photo" accept="image/*" capture="environment" hidden></label>
           <button type="button" id="btn-mic" class="icon" title="Голосовой ввод" hidden>🎤</button>
           <button type="submit" id="btn-send" class="icon send" title="Отправить" disabled>➤</button>
         </form>
@@ -218,7 +219,7 @@
     </div>
   </template>
 
-  <script src="/static/app.js?v=26"></script>
-  <script src="/static/demo.js?v=26"></script>
+  <script src="/static/app.js?v=29"></script>
+  <script src="/static/demo.js?v=29"></script>
 </body>
 </html>

@@ -185,6 +185,35 @@ function diagnose() {
   addEl(esc(`Получить результат диагностики · ${state.sessionId}`), "msg user");
   postChat({ action: "diagnose", session_id: state.sessionId });
 }
+// Фото дефекта: механик снимает узел — модель описывает видимое (это гипотеза), агент находит по руководству,
+// как проверить; фото сохраняется в журнале машины и упоминается в заявке
+$("#defect-photo").addEventListener("change", async (e) => {
+  const file = e.target.files[0];
+  e.target.value = "";
+  if (!file || !state.vehicle || state.busy) return;
+  const local = URL.createObjectURL(file);
+  addEl(`<img class="shot" src="${local}" alt="Фото дефекта">Фото дефекта`, "msg user");
+  const note = addEl(`<span class="spinner"></span> Разбираю фото…`, "msg bot");
+  state.busy = true; setBusy(true);
+  let text = "";
+  try {
+    const q = new URLSearchParams({ vehicle_id: state.vehicle.vehicle_id, chat_id: state.chatId, session_id: state.sessionId || "" });
+    const r = await fetch(`/api/photo?${q}`, { method: "POST", body: file });
+    const j = await r.json();
+    if (j.error) throw new Error(j.error);
+    note.innerHTML = `🔍 По фото (описание модели — гипотеза, подтвердите осмотром): <b>${esc(j.summary || "узел не определён")}</b>`
+      + (j.signs && j.signs.length ? `<br><span class="muted">Видно: ${esc(j.signs.join("; "))}</span>` : "");
+    const dot = (s) => s.replace(/[.\s]+$/, "") + ".";
+    text = `[Фото механика] Видно: ${dot(j.summary || "узел не определён")}` + (j.signs?.length ? ` Признаки: ${dot(j.signs.join("; "))}` : "")
+      + (j.quality === "poor" ? " Фото нечёткое." : "") + " Как это проверить по руководству?";
+  } catch (err) {
+    note.innerHTML = `⚠️ ${esc(err.message)}`;
+  } finally {
+    state.busy = false; setBusy(false);
+  }
+  if (text) postChat({ text, session_id: state.sessionId });
+});
+
 // кнопка «Создать заявку»: состав собирает код из проверенной карточки неисправности — мгновенно
 function requestTicket(note = "") {
   if (!state.vehicle || state.busy) return;
@@ -1002,7 +1031,7 @@ async function loadDocAudit() {
 }
 
 // ---------------------------------------------------------------- журнал (аудит)
-const KIND_RU = { diagnose: "🔧 Диагностика", question: "💬 Вопрос", ticket_sent: "📝 Заявка отправлена", inspection: "🔍 Осмотр", plate: "📷 Госномер", consent: "✅ Согласие 152-ФЗ", feedback: "👍👎 Оценка ответа" };
+const KIND_RU = { diagnose: "🔧 Диагностика", question: "💬 Вопрос", ticket_sent: "📝 Заявка отправлена", inspection: "🔍 Осмотр", plate: "📷 Госномер", consent: "✅ Согласие 152-ФЗ", feedback: "👍👎 Оценка ответа", photo: "📸 Фото дефекта" };
 async function loadAudit() {
   let j;
   try { j = await api("/api/audit?limit=150"); } catch (e) { $("#audit-list").innerHTML = `⚠️ ${esc(e.message)}`; return; }
@@ -1019,13 +1048,14 @@ async function loadAudit() {
     const v = r.verification;
     const ver = v && v.refs_total != null ? ` · 🛡 ссылки ${v.refs_ok}/${v.refs_total}, числа ${(v.numbers_checked || 0) - (v.numbers_unverified || []).length}/${v.numbers_checked || 0}` : "";
     const tok = r.llm_calls ? ` · ${r.prompt_tokens + r.completion_tokens} ток. · $${r.cost_usd.toFixed(4)}` : "";
-    const q = r.question || (r.detail ? JSON.stringify(r.detail.ticket_id || r.detail.result || r.detail.plate || r.detail.draft_id || "") : "");
+    const q = r.question || (r.detail ? (r.detail.summary || JSON.stringify(r.detail.ticket_id || r.detail.result || r.detail.plate || r.detail.draft_id || "")) : "");
+    const shot = r.kind === "photo" && r.detail && r.detail.url ? `<img class="a-shot" src="${esc(r.detail.url)}" alt="Фото дефекта" loading="lazy">` : "";
     const tools = (r.tools || []).map((x) => `${x.label}${x.pages && x.pages.length ? " [" + x.pages.slice(0, 4).join(", ") + "]" : ""}`).join(" → ");
     const conf = r.conflicts && r.conflicts.length ? ` · ⚠ противоречие ${r.conflicts.join(", ")}` : "";
     return `<details class="a-row ${r.status !== "ok" ? "err" : ""}"><summary>
         <span class="a-meta">${esc(t)} · ${esc(KIND_RU[r.kind] || r.kind)} · ${esc(r.vehicle_id || "")} ${esc(r.session_id || "")}${r.latency ? " · " + r.latency.toFixed(1) + " с" : ""}${esc(tok)}${esc(ver)}${esc(conf)}${r.status !== "ok" ? " · " + esc(r.status) : ""}</span>
         <span class="a-q">${esc(q)}</span></summary>
-      <div class="a-body">${tools ? `<div class="a-tools">🔧 ${esc(tools)}</div>` : ""}${r.answer ? md(r.answer) : `<pre style="white-space:pre-wrap;font-size:.8rem">${esc(JSON.stringify(r.detail, null, 2))}</pre>`}</div></details>`;
+      <div class="a-body">${shot}${tools ? `<div class="a-tools">🔧 ${esc(tools)}</div>` : ""}${r.answer ? md(r.answer) : `<pre style="white-space:pre-wrap;font-size:.8rem">${esc(JSON.stringify(r.detail, null, 2))}</pre>`}</div></details>`;
   }).join("") || `<p class="muted">Журнал пуст — задайте вопрос агенту.</p>`;
   $$("#audit-list .a-row").forEach((d) => bindRefs(d));
 }

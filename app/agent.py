@@ -45,6 +45,7 @@ class ChatSession:
     assessments: dict = field(default_factory=dict)   # session_id -> Assessment
     drafts: dict = field(default_factory=dict)
     raw_results: dict = field(default_factory=dict)     # session_id -> ответ /diagnose (для пересчёта после осмотра)
+    photos: list = field(default_factory=list)          # фото дефекта от механика (url, что видно)
     turn_conflicts: dict = field(default_factory=dict)  # противоречия в руководствах, найденные за этот ход
     turn_question: str = ""
     style: dict = field(default_factory=lambda: {"detail": "normal", "lang": "ru"})
@@ -382,6 +383,10 @@ def ticket_args_from_card(chat: ChatSession, note: str = "") -> dict | None:
         conclusion += f". {note.strip().rstrip('.')}"
     elif insp:
         conclusion += f". Осмотр механика: {insp.strip().rstrip('.')}"
+    shots = [p for p in chat.photos if p.get("session_id") in (None, "", a.session_id)]
+    if shots:
+        seen = "; ".join(p["summary"].rstrip(". ") for p in shots[:2] if p["summary"])
+        conclusion += f". Фото дефекта: {len(shots)} (журнал машины)" + (f" — {seen}" if seen else "")
     if a.score is not None:
         conclusion += f" (проверка {a.session_id}, anomaly_score {a.score:.2f})"
     return {"conclusion": conclusion[:700], "operations": ops, "spare_parts": parts, "references": refs}

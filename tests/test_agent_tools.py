@@ -143,6 +143,22 @@ def test_ticket_button_builds_draft_from_card(monkeypatch):
     assert agent.ticket_args_from_card(_chat("K354KC98", "S-0087")) is None  # узла нет — заявки по кнопке нет
 
 
+def test_defect_photo_in_ticket_and_safe_file_names():
+    import pytest
+    from fastapi import HTTPException
+
+    from app import main
+
+    chat = _chat("B418HK98", "S-0009")
+    chat.photos.append({"url": "/api/photo/B418HK98/x.jpg", "summary": "Течь масла по крышке клапанов.", "session_id": "S-0009"})
+    chat.photos.append({"url": "/api/photo/B418HK98/y.jpg", "summary": "Чужая проверка", "session_id": "S-0010"})
+    concl = agent.ticket_args_from_card(chat)["conclusion"]
+    assert "Фото дефекта: 1 (журнал машины) — Течь масла по крышке клапанов" in concl and "Чужая" not in concl
+    for vid, name in (("B418HK98", "..%2F..%2Fapp"), ("B418HK98", "a.b"), ("НЕТ-ТАКОЙ", "20261127-000000-abcdef")):
+        with pytest.raises(HTTPException):
+            main.photo_file(vid, name)
+
+
 def test_llm_down_answers_from_manual_pages(monkeypatch):
     # модель недоступна: агент не молчит — дословные выдержки со страниц руководства этого двигателя со ссылками
     def broken(*a, **k):
