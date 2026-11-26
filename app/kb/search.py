@@ -10,6 +10,7 @@ import json
 import logging
 import math
 import threading
+import time
 from collections import defaultdict
 from dataclasses import dataclass
 from functools import lru_cache
@@ -79,7 +80,7 @@ class Retriever:
         self.emb = None
         self._embedder = None
         self._reranker = None
-        self._rerank_failed = False
+        self._rerank_failed = 0.0  # время последнего сбоя реранкера (повтор через минуту)
         emb_path = idx_dir / "emb.npy"
         if self.mode == "hybrid" and emb_path.exists():
             try:
@@ -151,11 +152,15 @@ class Retriever:
 
         dense = None
         if self.mode == "hybrid" and self.emb is not None:
-            with _lock:
-                q = self.embedder().encode([query], normalize_embeddings=True, convert_to_numpy=True)[0]
-            dense_all = self.emb[cand] @ q.astype(np.float32)
-            dense = dict(zip(cand.tolist(), dense_all.tolist()))
-            ranked_lists.append(cand[np.argsort(-dense_all)[:80]].tolist())
+            try:
+                with _lock:
+                    q = self.embedder().encode([query], normalize_embeddings=True, convert_to_numpy=True)[0]
+                dense_all = self.emb[cand] @ q.astype(np.float32)
+                dense = dict(zip(cand.tolist(), dense_all.tolist()))
+                ranked_lists.append(cand[np.argsort(-dense_all)[:80]].tolist())
+            except Exception as e:  # нет памяти GPU и т.п. — этот запрос ищем только по BM25
+                log.warning("Эмбеддинги недоступны (%s), запрос только по BM25", e)
+                self._embedder = None
 
         # слияние на уровне страниц (RRF)
         page_score: dict[tuple, float] = defaultdict(float)
@@ -182,7 +187,7 @@ class Retriever:
             page_chunks[key] = list(dict.fromkeys([by_dense, by_bm]))
             passages.append(by_dense)
 
-        if self.mode == "hybrid" and settings.rerank and not self._rerank_failed:
+        if self.mode == "hybrid" and settings.rerank and time.time() - self._rerank_failed > 60:
             pairs, owners = [], []
             for key in top_pages:
                 for ui in page_chunks[key]:
@@ -195,7 +200,8 @@ class Retriever:
                                      dtype=np.float32)
             except Exception as e:  # нет модели или памяти — работаем без реранкера
                 log.warning("Реранкер недоступен (%s), ранжирование по RRF", e)
-                self._rerank_failed = True
+                self._rerank_failed = time.time()
+                self._reranker = None
                 raw = None
             if raw is not None:
                 probs = raw if (raw.min() >= 0 and raw.max() <= 1) else 1 / (1 + np.exp(-raw))

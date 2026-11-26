@@ -71,7 +71,7 @@ def verify_answer(text: str, engine: str, seen: set[tuple[str, int]], extra_numb
         body = REF_RE.sub(" ", sent)
         for m in manuals.values():  # обозначения документов («536.01.02 РК») — не нормативы
             body = body.replace(m.code, " ")
-        body = re.sub(r"\b\d{3}[.-]\d{2,7}[.-]?\d*\b", " ", body)
+        body = re.sub(r"\b\d{3}[.-]\d{7}\b|\b\d{3}\.\d{2}\.\d{2}\b", " ", body)  # 236-3902150, 536.01.02
         body = re.sub(r"\bS-\d+\b|\bF\d{2}\b|\bTKT-\d+\b|\d{2}\.\d{2}\.\d{4}", " ", body)
         body = re.sub(r"\b(0[1-9]|[12]\d|3[01])\.(0[1-9]|1[0-2])\b", " ", body)  # даты вида 08.10
         # номера страниц, рисунков, пунктов и таблиц — не нормативы
