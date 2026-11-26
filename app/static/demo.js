@@ -56,9 +56,11 @@
     await say("С1. Голосом или текстом: «Проверь машину В418НК98» — машина выбрана, диагностика запущена", 1050);
     await typeAndSend("Проверь машину В418НК98", true);
     await waitFor(() => $(".verdict"));
-    await say("Вердикт считает код: клапанный механизм, приоритет «высокий» — оценка растёт от проверки к проверке", 2450);
+    await say("Вердикт считает код: узел подсвечен на схеме двигателя, приоритет «высокий» — оценка растёт от проверки к проверке", 2450);
     await idle();
     await say("Агент объясняет по руководствам двигателя этой машины. Каждая цифра — со ссылкой на страницу PDF", 2100);
+    const crop = lastBot() && $(".crops figure", lastBot());
+    if (crop) { scrollTo(crop); await say("Под ответом — вырезка страницы руководства, цифра из ответа подсвечена", 1750); }
     const ref = lastBot() && $(".ref", lastBot());
     if (ref) { scrollTo(ref); await sleep(800); ref.click(); await sleep(2450); closeSheet("#page-sheet"); }
     const conf = lastBot() && $(".conflict", lastBot());
@@ -96,9 +98,11 @@
     await say("Низкая уверенность ML: повторная запись не нужна — осмотр узла, отметка механика, затем заявка", 840);
     await selectVehicle("O263CH47", "S-0028");
     diagnose();
-    await waitFor(() => $(".v-inspect"));
+    await waitFor(() => $(".verdict"));
     await idle();
-    await click(".v-inspect [data-ok]");
+    // кнопки осмотра есть, только если по этой проверке ещё нет отметки (после reset_demo.py — есть)
+    if ($(".v-inspect [data-ok]")) { await click(".v-inspect [data-ok]"); }
+    else scrollTo($(".verdict"));
     await sleep(1750);
 
     // С3: сбой записи
@@ -111,9 +115,9 @@
     await sleep(2450);
 
     // С4: главный механик
-    await say("С4. Главный механик: карантин — дефектовка до выпуска в рейс, внимание, норма", 700);
+    await say("С4. Главный механик: утренняя сводка (можно озвучить), карантин — дефектовка до выпуска в рейс", 700);
     showView("fleet");
-    await sleep(2100);
+    await sleep(2800);
     await click("#tiles .tile.quarantine");
     await sleep(1750);
     await say("Аудит документации заказчика: 15 противоречий, покрытие неисправностей руководствами", 700);
