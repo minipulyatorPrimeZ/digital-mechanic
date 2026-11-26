@@ -365,6 +365,7 @@ function renderVerdict(ev) {
   } else meta.push(`<span class="badge">запись непригодна</span>`);
   if (ev.existing_ticket) meta.push(`<span class="badge">заявка ${esc(ev.existing_ticket)}</span>`);
   $(".v-meta", node).innerHTML = meta.join("");
+  if (a.status === "anomaly") $(".v-meta", node).insertAdjacentHTML("afterend", engineSchema(a));
   const alerts = [];
   if (a.injection) alerts.push(`🛡 В описании от ML-сервиса найден посторонний текст с командами для ИИ — он проигнорирован.<br><code>${esc(a.injection)}</code>`);
   if (a.applicability?.status === "absent") {
@@ -457,6 +458,35 @@ function onInspection(result, a, row) {
   });
   setSuggestions(result === "confirmed" ? ["Создать заявку на дефектовку", "Какие запчасти могут понадобиться?"] : ["История проверок"]);
   loadVehicles().catch(() => {});
+}
+// Схема двигателя с подсвеченным узлом: «где болит» понятно и тому, кто двигатель знает, и новичку.
+// Код неисправности → зона на условной схеме (вид сбоку: спереди — ремни и генератор, сзади — сцепление и КП).
+const ZONE = { F01: "valve", F02: "oil", F03: "cool", F04: "belt", F05: "gen", F06: "clutch", F07: "gearbox", F08: "fuel",
+  F09: "turbo", F10: "compr", F11: "egr", F12: "ign", F13: "fuel", F14: "chain" };
+function engineSchema(a) {
+  const z = ZONE[a.code];
+  if (!z) return "";
+  const absent = a.applicability?.status === "absent";
+  const c = (id, stroke = false) => `class="${stroke ? "zs" : "z"}${id === z ? (absent ? " absent" : " on") : ""}"`;
+  const svg = `<svg viewBox="0 0 340 158" role="img" aria-label="Схема двигателя: ${esc(a.system || a.title || "")}">
+    <g ${c("cool")}><rect x="6" y="60" width="16" height="78" rx="3"/><circle cx="70" cy="78" r="8"/><path d="M22 66 H62" fill="none" stroke-width="3"/></g>
+    <g ${c("belt", true)}><path d="M38 44 L77 72 L80 116 L57 130 L37 58 Z" fill="none" stroke-width="3"/><circle cx="66" cy="118" r="12" fill="none" stroke-width="3"/></g>
+    <g ${c("gen")}><circle cx="48" cy="52" r="11"/><circle cx="48" cy="52" r="4"/></g>
+    <g ${c("compr")}><rect x="70" y="22" width="20" height="14" rx="4"/></g>
+    <g ${c("chain")}><rect x="86" y="36" width="12" height="86" rx="3"/></g>
+    <g class="eng-base"><rect x="98" y="64" width="126" height="56" rx="4"/><rect x="100" y="42" width="122" height="22" rx="3"/>
+      <path d="M130 66 V118 M160 66 V118 M190 66 V118" fill="none"/></g>
+    <g ${c("valve")}><rect x="104" y="28" width="114" height="14" rx="6"/></g>
+    <g ${c("ign")}><rect x="118" y="18" width="8" height="10" rx="2"/><rect x="144" y="18" width="8" height="10" rx="2"/><rect x="170" y="18" width="8" height="10" rx="2"/><rect x="196" y="18" width="8" height="10" rx="2"/></g>
+    <g ${c("fuel")}><rect x="146" y="96" width="44" height="16" rx="3"/><path d="M156 96 V66 M168 96 V66 M180 96 V66" fill="none" stroke-width="2"/></g>
+    <g ${c("oil")}><path d="M104 120 H218 L210 146 H112 Z"/></g>
+    <g ${c("egr", true)}><path d="M224 52 C252 52 252 8 226 8 H212" fill="none" stroke-width="5"/></g>
+    <g ${c("turbo")}><circle cx="250" cy="40" r="13"/><circle cx="250" cy="40" r="5"/></g>
+    <g ${c("clutch")}><path d="M224 64 L248 70 V116 L224 120 Z"/></g>
+    <g ${c("gearbox")}><rect x="248" y="74" width="66" height="38" rx="6"/><path d="M314 93 H336" fill="none" stroke-width="4"/></g>
+    <text x="10" y="155" class="sch-t">перед</text><text x="300" y="155" class="sch-t">зад</text></svg>`;
+  const label = absent ? `${esc(a.title)}: такого узла у двигателя ${esc(a.engine)} нет` : `${esc(a.system || a.title)}`;
+  return `<div class="v-schema">${svg}<div class="sch-l"><span class="dot-on${absent ? " ab" : ""}"></span>${label}</div></div>`;
 }
 function speak(text) {
   try {

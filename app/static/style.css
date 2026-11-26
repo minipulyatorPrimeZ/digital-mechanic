@@ -253,6 +253,21 @@ main { flex: 1; width: 100%; max-width: 820px; margin: 0 auto; display: flex; fl
   font-size: 1.02rem; line-height: 1.35; text-align: center; box-shadow: 0 6px 24px rgba(0,0,0,.35); transition: all .35s; pointer-events: none; }
 .demo-cap.on { opacity: 1; transform: translateX(-50%) translateY(0); }
 
+/* схема двигателя в карточке вердикта */
+.v-schema { margin: 8px 0 4px; }
+.v-schema svg { width: 100%; max-width: 420px; height: auto; display: block; }
+.v-schema .z { fill: var(--chip); stroke: var(--muted); stroke-width: 1; }
+.v-schema .zs { stroke: var(--muted); }
+.v-schema .z.on { fill: var(--alert); stroke: var(--alert); animation: zpulse 1.4s ease-in-out infinite; }
+.v-schema .zs.on { stroke: var(--alert); animation: zpulse 1.4s ease-in-out infinite; }
+.v-schema .z.absent, .v-schema .zs.absent { fill: none; stroke: var(--warn); stroke-dasharray: 4 3; }
+.v-schema .eng-base { fill: var(--card); stroke: var(--muted); stroke-width: 1; }
+.v-schema .sch-t { font-size: 9px; fill: var(--muted); }
+.v-schema .sch-l { font-size: .85rem; display: flex; align-items: center; gap: 6px; margin-top: 2px; }
+.v-schema .dot-on { width: 10px; height: 10px; border-radius: 50%; background: var(--alert); flex: none; }
+.v-schema .dot-on.ab { background: none; border: 2px dashed var(--warn); }
+@keyframes zpulse { 50% { opacity: .45; } }
+
 /* вырезки страниц под ответом */
 .crops { display: grid; gap: 8px; margin-top: 8px; }
 .crops figure { margin: 0; border: 1px solid var(--line); border-radius: 10px; overflow: hidden; background: #fff; cursor: zoom-in; }
