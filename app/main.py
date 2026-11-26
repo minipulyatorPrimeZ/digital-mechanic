@@ -206,6 +206,22 @@ def submit_ticket(draft_id: str, body: dict = Body(default={})):
     return {"ok": True, "ticket_id": d["ticket_id"], "draft": d}
 
 
+@app.get("/api/kb_audit")
+def kb_audit():
+    """Аудит документации заказчика: противоречия, покрытие типов неисправностей, несоответствия данных ML."""
+    from app.kb.docaudit import build
+
+    return build()
+
+
+@app.get("/api/kb_audit.md")
+def kb_audit_md():
+    from app.kb.docaudit import to_markdown
+
+    return Response(to_markdown(), media_type="text/markdown; charset=utf-8",
+                    headers={"Content-Disposition": "attachment; filename=doc_audit.md"})
+
+
 @app.post("/api/consent")
 def consent(body: dict = Body(default={})):
     """Отметка согласия на обработку персональных данных (152-ФЗ): когда и какая версия текста."""

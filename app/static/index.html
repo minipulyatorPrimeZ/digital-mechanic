@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="theme-color" content="#0f2a4a">
   <title>Цифровой механик</title>
-  <link rel="stylesheet" href="/static/style.css?v=11">
+  <link rel="stylesheet" href="/static/style.css?v=12">
 </head>
 <body>
   <header class="top">
@@ -69,6 +69,7 @@
       <div class="fleet-head">
         <h2>Состояние парка</h2>
         <p class="muted">По последней проверке каждой машины. Нажмите на машину, чтобы открыть её историю и чат.</p>
+        <button class="ghost small" id="btn-docaudit">📚 Аудит документации и данных заказчика</button>
       </div>
       <div class="tiles" id="tiles"></div>
       <div class="filters" id="filters"></div>
@@ -107,6 +108,15 @@
         <span>Я согласен(на) на обработку персональных данных в соответствии с Федеральным законом
         от 27.07.2006 № 152-ФЗ «О персональных данных»</span></label>
       <button class="primary big" id="consent-ok" disabled>Продолжить</button>
+    </div>
+  </div>
+
+  <!-- Аудит документации заказчика: противоречия, покрытие типов неисправностей, несоответствия данных ML -->
+  <div class="sheet" id="docaudit-sheet" hidden>
+    <div class="sheet-body docaudit-body">
+      <div class="sheet-head"><b>Аудит документации и данных заказчика</b>
+        <a class="ghost small" href="/api/kb_audit.md" download>⬇ Отчёт</a><button class="ghost" data-close>✕</button></div>
+      <div id="docaudit"></div>
     </div>
   </div>
 
@@ -171,6 +181,6 @@
     </div>
   </template>
 
-  <script src="/static/app.js?v=11"></script>
+  <script src="/static/app.js?v=12"></script>
 </body>
 </html>

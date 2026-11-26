@@ -514,7 +514,7 @@ function partsNote(c) {
 
 // ---------------------------------------------------------------- ссылки на страницы
 function refChip(doc, page, hl = "", short) {
-  const m = state.manuals[doc];
+  const m = state.manuals[doc] || state.allManuals?.[doc];
   const label = `${short || (m ? m.short : doc)} · с. ${page}`;
   return `<button type="button" class="ref${m ? "" : " bad"}" data-doc="${esc(doc)}" data-page="${page}" data-hl="${esc(hl)}">📄 ${esc(label)}</button>`;
 }
@@ -562,7 +562,7 @@ function fmt(s) {
 let pageCtx = null;
 function openPage(doc, page, hl) {
   pageCtx = { doc, page, hl };
-  const m = state.manuals[doc] || { short: doc, code: doc, pages: 9999 };
+  const m = state.manuals[doc] || state.allManuals?.[doc] || { short: doc, code: doc, pages: 9999 };
   $("#page-title").textContent = `${m.code || m.short} — стр. ${page}`;
   $("#page-sub").textContent = "Загрузка…";
   $("#page-img").src = `/api/page/${doc}/${page}.png?hl=${encodeURIComponent(hl || "")}`;
@@ -681,6 +681,39 @@ async function loadQuality() {
     if (q.cost && q.cost.cycle) items.push(`стоимость полного цикла по машине: <b>$${q.cost.cycle.cost_usd}</b> ≈ ${q.cost.cycle.cost_rub} ₽ (прайс DeepSeek, оценка сверху)`);
     $("#quality").innerHTML = items.length ? `<details><summary>🛡 Автоматические проверки качества</summary><ul>${items.map((x) => `<li>${x}</li>`).join("")}</ul></details>` : "";
   } catch { /* нет отчёта — не показываем */ }
+}
+
+// ---------------------------------------------------------------- аудит документации заказчика
+const COV = { covered: ["✅", "есть процедуры"], general: ["🟡", "только общие сведения"], absent: ["⛔", "узла нет у двигателя"], unknown: ["·", "не определено"] };
+$("#btn-docaudit").addEventListener("click", loadDocAudit);
+async function loadDocAudit() {
+  openSheet("#docaudit-sheet");
+  const box = $("#docaudit");
+  box.innerHTML = `<p class="muted" style="padding:12px">Загрузка…</p>`;
+  let a;
+  try { a = await api("/api/kb_audit"); } catch (e) { box.innerHTML = `⚠️ ${esc(e.message)}`; return; }
+  state.allManuals = Object.fromEntries(a.docs.map((d) => [d.id, { id: d.id, code: d.code, short: d.short }]));
+  const c = a.counts;
+  const tiles = [[c.conflicts, "противоречий между руководствами"], [c.mismatches, "проверок: тип от ML не подходит к двигателю"],
+    [c.absent, "сочетаний «двигатель × неисправность» без такого узла"], [c.ocr_pages, "страниц распознано со сканов"],
+    [c.figures, "схем затяжки переписано с рисунков"], [c.pages, "страниц в 6 руководствах"]];
+  const matrix = `<div class="cov-wrap"><table class="cov"><thead><tr><th></th>${a.codes.map((x) => `<th title="${esc(x.title)}">${x.code}</th>`).join("")}</tr></thead><tbody>${
+    a.matrix.map((r) => `<tr><th>${esc(r.engine.replace(/\/ЗМЗ-/g, "/"))}</th>${r.cells.map((x, i) => `<td class="cov-${x.status}" data-why="${esc(`${r.engine} · ${x.code} ${a.codes[i].title}: ${(COV[x.status] || COV.unknown)[1]}. ${x.why}`)}">${(COV[x.status] || COV.unknown)[0]}</td>`).join("")}</tr>`).join("")
+  }</tbody></table></div><div class="cov-why muted">Нажмите на клетку — почему так. ✅ есть процедуры · 🟡 только общие сведения · ⛔ узла нет у двигателя</div>`;
+  const conflicts = a.conflicts.map((k) => `<details class="conflict"><summary>${k.status === "confirmed" ? "✔ " : ""}${esc(k.id)} · ${esc(k.topic)}</summary>
+    <p>${esc(k.summary)}</p><ul>${k.statements.map((s) => `<li>${refChip(s.doc, s.page, s.hl, s.short)} «${esc(s.quote)}»</li>`).join("")}</ul>
+    ${k.safe_rule ? `<div class="safe">✅ До уточнения: <b>${esc(k.safe_rule)}</b>${k.status === "confirmed" ? " — согласовано заказчиком" : ""}.</div>` : ""}</details>`).join("");
+  const mism = a.mismatches.map((m) => `<li><button class="link" data-v="${esc(m.vehicle_id)}" data-s="${esc(m.session_id)}">${esc(m.vehicle_id)} · ${esc(m.session_id)}</button>
+    — ${esc(m.engine)}: ${esc(m.code)} «${esc(m.title)}». <span class="muted">${esc(m.why.replace(/\b[a-z0-9]+_[a-z]+:\d{1,4}\b/g, "").slice(0, 200))}</span></li>`).join("");
+  box.innerHTML = `<div class="audit-sum">${tiles.map(([b, t]) => `<div><b>${b}</b><span>${esc(t)}</span></div>`).join("")}</div>
+    <h4>Противоречия в руководствах</h4><p class="muted">Найдены кодом и проверены человеком; цитаты сверены со страницами PDF. Агент показывает обе формулировки.</p>${conflicts}
+    <h4>Покрытие типов неисправностей руководствами</h4>${matrix}
+    <h4>Данные ML, противоречащие конструкции двигателя</h4><p class="muted">Заявка по ним не отправляется — механик получает текст рекомендации на дефектовку.</p><ul class="mism">${mism}</ul>`;
+  bindRefs(box);
+  $$(".cov td", box).forEach((td) => td.addEventListener("click", () => { $(".cov-why", box).textContent = td.dataset.why; }));
+  $$(".mism .link", box).forEach((b) => b.addEventListener("click", async () => {
+    closeSheet("#docaudit-sheet"); showView("mech"); await selectVehicle(b.dataset.v, b.dataset.s);
+  }));
 }
 
 // ---------------------------------------------------------------- журнал (аудит)
