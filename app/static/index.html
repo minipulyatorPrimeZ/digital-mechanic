@@ -5,7 +5,13 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="theme-color" content="#0f2a4a">
   <title>Цифровой механик</title>
-  <link rel="stylesheet" href="/static/style.css?v=19">
+  <link rel="manifest" href="/static/manifest.webmanifest">
+  <link rel="icon" href="/static/icons/icon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="/static/icons/apple-touch-icon.png">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="Механик">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <link rel="stylesheet" href="/static/style.css?v=21">
 </head>
 <body>
   <header class="top">
@@ -111,6 +117,13 @@
     </div>
   </div>
 
+  <!-- Установка на телефон как приложение (PWA) -->
+  <div class="install-bar" id="install-bar" hidden>
+    <span>📲 Установить «Цифровой механик» на телефон — значок на экране, открывается без браузера</span>
+    <button class="primary small" id="install-ok">Установить</button>
+    <button class="ghost small" id="install-no" title="Не сейчас">✕</button>
+  </div>
+
   <!-- «Веди меня»: шаги проверки по одному, голосом — руки свободны -->
   <div class="guide" id="guide" hidden>
     <div class="g-head"><b id="g-count"></b><button class="ghost" id="g-close" title="Выйти">✕</button></div>
@@ -203,7 +216,7 @@
     </div>
   </template>
 
-  <script src="/static/app.js?v=19"></script>
-  <script src="/static/demo.js?v=19"></script>
+  <script src="/static/app.js?v=21"></script>
+  <script src="/static/demo.js?v=21"></script>
 </body>
 </html>

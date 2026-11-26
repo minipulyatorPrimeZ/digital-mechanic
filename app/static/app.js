@@ -1000,6 +1000,23 @@ function askConsent() {
   });
 }
 
+// ---------------------------------------------------------------- установка как приложение (PWA)
+if ("serviceWorker" in navigator) {
+  navigator.serviceWorker.register("/sw.js").catch(() => { /* без https — обычная страница */ });
+}
+let installPrompt = null;
+window.addEventListener("beforeinstallprompt", (e) => {
+  e.preventDefault();
+  installPrompt = e;
+  if (!store.get("install_dismissed", false) && !new URLSearchParams(location.search).get("demo")) $("#install-bar").hidden = false;
+});
+$("#install-ok").addEventListener("click", async () => {
+  $("#install-bar").hidden = true;
+  if (installPrompt) { installPrompt.prompt(); installPrompt = null; }
+});
+$("#install-no").addEventListener("click", () => { $("#install-bar").hidden = true; store.set("install_dismissed", true); });
+window.addEventListener("appinstalled", () => { $("#install-bar").hidden = true; });
+
 // ---------------------------------------------------------------- старт
 (async function init() {
   await askConsent();
@@ -1009,7 +1026,7 @@ function askConsent() {
     const params = new URLSearchParams(location.search);
     const v = params.get("v") || last;
     if (v && state.vehicles.some((x) => x.vehicle_id === v)) await selectVehicle(v, params.get("s") || undefined);
-    if (params.get("view") === "fleet") showView("fleet");
+    if (["fleet", "audit"].includes(params.get("view"))) showView(params.get("view"));
   } catch (e) {
     addEl(`⚠️ Не удалось загрузить список машин: ${esc(e.message)}`, "msg bot");
   }

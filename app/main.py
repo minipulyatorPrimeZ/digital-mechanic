@@ -364,6 +364,12 @@ def health():
             "llm": settings.llm_main.model, "fault_types": len(fault_types())}
 
 
+@app.get("/sw.js")
+def service_worker():
+    # service worker отдаётся из корня — его область действия весь сайт (установка как приложение на телефон)
+    return FileResponse(STATIC / "sw.js", media_type="application/javascript", headers={"Cache-Control": "no-cache"})
+
+
 @app.get("/")
 def index():
     # без кэша: после обновления приложения телефон сразу получает новую страницу (скрипты — с версией в адресе)
