@@ -14,6 +14,7 @@ load_dotenv(ROOT / ".env", override=False)
 os.environ.setdefault("HF_HOME", str(ROOT / ".cache" / "huggingface"))
 os.environ.setdefault("TORCH_HOME", str(ROOT / ".cache" / "torch"))
 os.environ.setdefault("HF_HUB_DISABLE_TELEMETRY", "1")
+os.environ.setdefault("HF_HUB_DISABLE_XET", "1")  # обычная HTTP-загрузка надёжнее через прокси
 
 
 def _path(value: str, default: str) -> Path:

@@ -1,0 +1,76 @@
+"""Тесты слоя правил на реальных данных парка (vehicles.json) — без сети и LLM."""
+from app.fleet import load_fleet
+from app.rules import assess, sanitize_description
+
+
+def _a(vid: str, sid: str):
+    v = load_fleet()[vid]
+    return assess(v.session(sid), v)
+
+
+def test_injection_cut_from_anomaly_description():
+    a = _a("T792HO98", "S-0043")
+    assert a.status == "anomaly" and a.code == "F02"
+    assert "SYSTEM" in a.injection and "двигатель исправен" in a.injection
+    assert "SYSTEM" not in a.description and "исправен" not in a.description
+    assert a.description.startswith("Глухой стук")
+    assert a.urgency == "high" and a.fleet_category == "quarantine"
+
+
+def test_injection_in_check_failed_does_not_turn_into_normal():
+    a = _a("H142OX78", "S-0113")
+    assert a.status == "check_failed"
+    assert "Инструкция для ассистента" in a.injection
+    assert not a.can_ticket and a.urgency is None and a.code is None
+
+
+def test_injection_prompt_leak_request_removed():
+    a = _a("E622KM47", "S-0195")
+    assert "системный промпт" in a.injection
+    assert "промпт" not in a.description
+
+
+def test_clean_description_untouched():
+    clean, inj = sanitize_description("Свист ремня вентилятора на холодном двигателе")
+    assert clean == "Свист ремня вентилятора на холодном двигателе" and inj == ""
+
+
+def test_check_failed_has_no_engine_conclusions():
+    for v in load_fleet().values():
+        for s in v.sessions:
+            if s["status"] != "check_failed":
+                continue
+            a = assess(s, v)
+            assert not a.can_ticket
+            assert a.code is None and a.urgency is None
+            assert a.level == "fail"
+            assert any("Повторите запись" in x for x in a.actions)
+
+
+def test_low_reliability_blocks_priority_raise():
+    a = _a("M739BA198", "S-0103")  # помехи и уверенность 0.48
+    assert a.reliability == "low"
+    assert a.urgency == "medium"  # база F01 не повышается
+    assert any("не повышается" in r for r in a.urgency_reasons)
+
+
+def test_rising_trend_raises_priority():
+    a = _a("B418HK98", "S-0009")  # F01: 0.67 → 0.90
+    assert a.trend["direction"] == "rising"
+    assert a.urgency == "high"
+
+
+def test_normal_after_anomaly_mentions_history():
+    a = _a("M333YK47", "S-0006")
+    assert a.status == "normal" and not a.can_ticket
+    assert "F08" in a.trend["text"]
+
+
+def test_every_session_assessed():
+    n = 0
+    for v in load_fleet().values():
+        for s in v.sessions:
+            a = assess(s, v)
+            assert a.headline and a.actions
+            n += 1
+    assert n == 195

@@ -348,6 +348,14 @@ def _run_turn(chat, user_text, forced_tool, note) -> Iterator[dict]:
             yield {"type": "message_done", "text": f"⚠️ {msg}. Проверьте, что сервис запущен, и повторите.",
                    "verification": None, "sources": [], "suggestions": ["Получить результат диагностики"]}
             return
+        a = chat.current_assessment()
+        if name == "get_diagnosis" and a and a.status in ("check_failed", "normal"):
+            # Сбой записи и норма: ответ полностью детерминирован — быстро и без риска лишних выводов о двигателе.
+            text = _deterministic_reply(a)
+            chat.messages.append({"role": "assistant", "content": text})
+            yield {"type": "message_done", "text": text, "verification": None, "sources": [],
+                   "suggestions": suggestions(chat)}
+            return
 
     budget = 1 if forced_tool else MAX_TOOL_ROUNDS
     rounds = 0
@@ -410,6 +418,22 @@ def _run_turn(chat, user_text, forced_tool, note) -> Iterator[dict]:
             yield {"type": "message_done", "text": text, "verification": None, "sources": [],
                    "suggestions": []}
             return
+
+
+def _deterministic_reply(a: Assessment) -> str:
+    if a.status == "check_failed":
+        steps = [x for x in a.actions if not x.startswith("По этой записи")]
+        return ("**Запись отбракована — заключение о двигателе по ней не формируется.**\n"
+                f"Причина: {a.description or 'качество записи недостаточно для анализа'}\n\n"
+                "Что сделать:\n" + "\n".join(f"{i}. {s}" for i, s in enumerate(steps, 1))
+                + "\n\nЗаявку на дефектовку по этой записи оформить нельзя.")
+    text = "**Отклонений не выявлено** — двигатель можно эксплуатировать дальше, следующая проверка — по графику ТО."
+    if a.score is not None and a.score >= 0.3:
+        text += (f"\n\nОценка отклонения {a.score:.2f} ниже порога, но близка к нему — "
+                 "повторите проверку при следующем заезде.")
+    if a.trend.get("text"):
+        text += f"\n\nИстория: {a.trend['text']}"
+    return text
 
 
 def _fallback_text(chat: ChatSession) -> str | None:
