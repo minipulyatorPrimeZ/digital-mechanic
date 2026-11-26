@@ -1,17 +1,17 @@
 {
  "retrieval": {
-  "hit@1": 0.818,
-  "hit@3": 0.97,
+  "hit@1": 0.8,
+  "hit@3": 0.943,
   "hit@5": 1.0,
-  "mrr": 0.891,
-  "n": 33,
+  "mrr": 0.876,
+  "n": 35,
   "mode": "hybrid"
  },
  "agent": {
-  "norm_value_ok": "31/33",
-  "norm_gold_page_cited": "31/33",
+  "norm_value_ok": "35/35",
+  "norm_gold_page_cited": "35/35",
   "refusals_ok": "6/6",
-  "avg_latency_s": 9.5
+  "avg_latency_s": 14.7
  },
  "agent_fleet": {
   "answers": 69,
