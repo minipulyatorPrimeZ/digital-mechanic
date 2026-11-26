@@ -1,0 +1,495 @@
+"use strict";
+/* Цифровой механик — интерфейс механика и главного механика. Без сборки и внешних библиотек. */
+
+const $ = (s, el = document) => el.querySelector(s);
+const $$ = (s, el = document) => [...el.querySelectorAll(s)];
+const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const store = {
+  get(k, d) { try { return JSON.parse(localStorage.getItem(k)) ?? d; } catch { return d; } },
+  set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch { /* приватный режим */ } },
+};
+
+const state = { vehicles: [], vehicle: null, detail: null, sessionId: null, chatId: null, busy: false, manuals: {} };
+const CAT = { quarantine: "Карантин", attention: "Требует внимания", ok: "Норма" };
+const STATUS_RU = { normal: "норма", anomaly: "отклонение", check_failed: "сбой записи" };
+const URG_RU = { high: "высокий", medium: "средний", low: "низкий" };
+const ICON = { ok: "✅", alert: "⚠️", warn: "❗", fail: "🎙️" };
+
+// ---------------------------------------------------------------- API
+async function api(path, opts) {
+  const r = await fetch(path, opts);
+  if (!r.ok) throw new Error((await r.text()) || r.statusText);
+  return r.json();
+}
+
+// ---------------------------------------------------------------- вкладки
+$$(".tab").forEach((b) => b.addEventListener("click", () => showView(b.dataset.view)));
+function showView(v) {
+  $$(".tab").forEach((b) => b.classList.toggle("active", b.dataset.view === v));
+  $$(".view").forEach((s) => s.classList.toggle("active", s.id === "view-" + v));
+  if (v === "fleet") loadFleet();
+}
+
+// ---------------------------------------------------------------- выбор машины
+async function loadVehicles() {
+  state.vehicles = await api("/api/vehicles");
+  renderVehicleList("");
+}
+function renderVehicleList(q) {
+  const list = $("#veh-list");
+  const query = q.trim().toLowerCase();
+  const items = state.vehicles.filter((v) => !query || [v.vehicle_id, v.garage_no, v.title, v.engine_model, v.vehicle_type]
+    .join(" ").toLowerCase().includes(query));
+  const groups = ["quarantine", "attention", "ok"];
+  list.innerHTML = groups.map((g) => {
+    const vs = items.filter((v) => v.latest.category === g);
+    if (!vs.length) return "";
+    return `<div class="group-title">${CAT[g]} · ${vs.length}</div>` + vs.map((v) => `
+      <button class="veh-item" data-id="${esc(v.vehicle_id)}">
+        <span class="dot ${g}"></span>
+        <span class="vi-main"><b>${esc(v.vehicle_id)} <span class="muted">· ${esc(v.garage_no)}</span></b>
+        <small>${esc(v.title)} · ${esc(v.engine_model)}</small></span>
+        <span class="vi-st">${esc(v.latest.reason)}<br>${esc(v.latest.date)}</span>
+      </button>`).join("");
+  }).join("") || `<p class="muted">Ничего не найдено</p>`;
+  $$(".veh-item", list).forEach((b) => b.addEventListener("click", () => { closeSheet("#vehicle-sheet"); selectVehicle(b.dataset.id); }));
+}
+$("#pick-vehicle").addEventListener("click", () => { openSheet("#vehicle-sheet"); $("#veh-search").value = ""; renderVehicleList(""); setTimeout(() => $("#veh-search").focus(), 50); });
+$("#veh-search").addEventListener("input", (e) => renderVehicleList(e.target.value));
+
+async function selectVehicle(id, sessionId) {
+  const d = await api("/api/vehicle/" + encodeURIComponent(id));
+  state.detail = d;
+  state.vehicle = state.vehicles.find((v) => v.vehicle_id === id);
+  state.manuals = Object.fromEntries(d.manuals.map((m) => [m.id, m]));
+  state.sessionId = sessionId || d.sessions[d.sessions.length - 1].session_id;
+  state.chatId = "c" + Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
+  store.set("vehicle", id);
+  $("#veh-plate").textContent = `${d.vehicle_id} · ${d.garage_no}`;
+  $("#veh-sub").textContent = `${d.title} · ${d.engine_model}`;
+  $("#veh-dot").className = "dot " + (state.vehicle?.latest.category || "");
+  const sel = $("#session-select");
+  sel.innerHTML = d.sessions.slice().reverse().map((s) => {
+    const dt = new Date(s.checked_at).toLocaleDateString("ru-RU");
+    const st = s.status === "anomaly" ? `${s.code} ${s.title}` : STATUS_RU[s.status];
+    return `<option value="${s.session_id}">${s.session_id} · ${dt} · ${esc(st)}</option>`;
+  }).join("");
+  sel.value = state.sessionId;
+  $("#session-row").hidden = false;
+  $("#btn-diagnose").disabled = false;
+  $("#chat-input").disabled = false;
+  $("#btn-send").disabled = false;
+  $("#feed").innerHTML = "";
+  renderHistory();
+  setSuggestions(["Получить результат диагностики", "История проверок"]);
+}
+$("#session-select").addEventListener("change", (e) => { state.sessionId = e.target.value; renderHistory(); });
+
+// ---------------------------------------------------------------- динамика anomaly_score (B2)
+$("#btn-history").addEventListener("click", () => { $("#history-panel").hidden = !$("#history-panel").hidden; });
+function sparkSVG(points, w, h, opts = {}) {
+  const pad = opts.pad ?? 6;
+  const xs = (i) => pad + (points.length <= 1 ? (w - 2 * pad) / 2 : (i * (w - 2 * pad)) / (points.length - 1));
+  const ys = (v) => h - pad - v * (h - 2 * pad);
+  const valid = points.map((p, i) => ({ ...p, i })).filter((p) => p.score != null);
+  const line = valid.map((p, k) => `${k ? "L" : "M"}${xs(p.i).toFixed(1)},${ys(p.score).toFixed(1)}`).join(" ");
+  const color = (p) => p.status === "anomaly" ? "var(--alert)" : p.status === "check_failed" ? "var(--fail)" : "var(--ok)";
+  let s = `<svg viewBox="0 0 ${w} ${h}" preserveAspectRatio="none" role="img" aria-label="Динамика anomaly_score">`;
+  s += `<line x1="${pad}" x2="${w - pad}" y1="${ys(0.5)}" y2="${ys(0.5)}" stroke="var(--warn)" stroke-dasharray="4 3" stroke-width="1"/>`;
+  s += `<path d="${line}" fill="none" stroke="var(--primary)" stroke-width="${opts.sw ?? 2}"/>`;
+  points.forEach((p, i) => {
+    if (p.score == null) s += `<text x="${xs(i)}" y="${h / 2}" font-size="${opts.fs ?? 10}" text-anchor="middle" fill="var(--fail)">✕</text>`;
+    else s += `<circle cx="${xs(i)}" cy="${ys(p.score)}" r="${opts.r ?? 4}" fill="${color(p)}" stroke="#fff" stroke-width="1"/>`;
+    if (opts.labels) {
+      s += `<text x="${xs(i)}" y="${h - 1}" font-size="9" text-anchor="middle" fill="var(--muted)">${esc((p.date || "").slice(0, 5))}</text>`;
+      if (p.score != null) s += `<text x="${xs(i)}" y="${ys(p.score) - 7}" font-size="9" text-anchor="middle" fill="var(--ink)">${p.score.toFixed(2)}${p.code ? " " + p.code : ""}</text>`;
+    }
+  });
+  return s + "</svg>";
+}
+function renderHistory() {
+  const d = state.detail;
+  if (!d) return;
+  const idx = d.sessions.findIndex((s) => s.session_id === state.sessionId);
+  const pts = d.sessions.slice(0, idx + 1).map((s) => ({ ...s, date: new Date(s.checked_at).toLocaleDateString("ru-RU") }));
+  const tickets = d.tickets.length ? "Заявки: " + d.tickets.map((t) => `${t.ticket_id} (${t.session_id})`).join(", ") : "";
+  $("#history-panel").innerHTML = `<div class="muted" style="font-size:.85rem">anomaly_score по проверкам (пунктир — порог 0,5; ✕ — сбой записи)</div>`
+    + sparkSVG(pts, 320, 120, { labels: true, pad: 16 })
+    + `<div class="h-trend">${esc(trendText(pts))}</div>` + (tickets ? `<div class="h-tickets">${esc(tickets)}</div>` : "");
+}
+function trendText(pts) {
+  const v = pts.filter((p) => p.score != null);
+  if (v.length < 2) return "Мало проверок для оценки динамики.";
+  const a = v[v.length - 2], b = v[v.length - 1];
+  const d = b.score - a.score;
+  const word = d > 0.05 ? "растёт" : d < -0.05 ? "снижается" : "стабильна";
+  return `Оценка ${word}: ${a.score.toFixed(2)} (${a.date}) → ${b.score.toFixed(2)} (${b.date}).`;
+}
+
+// ---------------------------------------------------------------- чат
+const feed = $("#feed");
+function scrollDown() { requestAnimationFrame(() => { feed.scrollTop = feed.scrollHeight; }); }
+function addEl(html, cls) {
+  const el = document.createElement("div");
+  if (cls) el.className = cls;
+  el.innerHTML = html;
+  feed.appendChild(el);
+  scrollDown();
+  return el;
+}
+function setSuggestions(list) {
+  $("#suggestions").innerHTML = (list || []).map((s) => `<button type="button">${esc(s)}</button>`).join("");
+  $$("#suggestions button").forEach((b) => b.addEventListener("click", () => {
+    const t = b.textContent;
+    if (t === "Получить результат диагностики") diagnose();
+    else send(t);
+  }));
+}
+
+$("#btn-diagnose").addEventListener("click", diagnose);
+function diagnose() {
+  if (!state.vehicle || state.busy) return;
+  addEl(esc(`Получить результат диагностики · ${state.sessionId}`), "msg user");
+  postChat({ action: "diagnose", session_id: state.sessionId });
+}
+$("#chat-form").addEventListener("submit", (e) => { e.preventDefault(); send($("#chat-input").value); });
+$("#chat-input").addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); send($("#chat-input").value); } });
+$("#chat-input").addEventListener("input", (e) => { e.target.style.height = "auto"; e.target.style.height = Math.min(140, e.target.scrollHeight) + "px"; });
+function send(text) {
+  text = (text || "").trim();
+  if (!text || !state.vehicle || state.busy) return;
+  $("#chat-input").value = "";
+  $("#chat-input").style.height = "auto";
+  addEl(esc(text), "msg user");
+  postChat({ text, session_id: state.sessionId });
+}
+
+async function postChat(body) {
+  state.busy = true;
+  setBusy(true);
+  setSuggestions([]);
+  const turn = { steps: null, bubble: null, text: "" };
+  try {
+    const r = await fetch("/api/chat", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ chat_id: state.chatId, vehicle_id: state.vehicle.vehicle_id, ...body }),
+    });
+    if (!r.ok) throw new Error(await r.text());
+    const reader = r.body.getReader();
+    const dec = new TextDecoder();
+    let buf = "";
+    for (;;) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buf += dec.decode(value, { stream: true });
+      let i;
+      while ((i = buf.indexOf("\n\n")) >= 0) {
+        const chunk = buf.slice(0, i);
+        buf = buf.slice(i + 2);
+        if (chunk.startsWith("data: ")) handleEvent(JSON.parse(chunk.slice(6)), turn);
+      }
+    }
+  } catch (e) {
+    addEl(`⚠️ Ошибка связи с сервером: ${esc(e.message)}`, "msg bot");
+  } finally {
+    finishSteps(turn);
+    state.busy = false;
+    setBusy(false);
+  }
+}
+function setBusy(b) {
+  $("#btn-diagnose").disabled = b || !state.vehicle;
+  $("#btn-send").disabled = b || !state.vehicle;
+}
+
+function stepsBlock(turn) {
+  if (!turn.steps) turn.steps = addEl("", "steps");
+  return turn.steps;
+}
+function finishSteps(turn) {
+  if (turn.steps) $$(".spinner", turn.steps).forEach((s) => s.replaceWith(document.createTextNode("✓")));
+}
+const TOOL_ICON = { get_diagnosis: "🔧", search_manual: "📖", read_page: "📄", get_vehicle_history: "🗂", create_ticket: "📝" };
+
+function handleEvent(ev, turn) {
+  switch (ev.type) {
+    case "step": {
+      const block = stepsBlock(turn);
+      $$(".spinner", block).forEach((s) => s.replaceWith(document.createTextNode("✓")));
+      const pages = (ev.pages || []).slice(0, 6).map((p) => refChip(p.doc, p.page, "", p.short)).join("");
+      const err = ev.errors ? `<br>${ev.errors.map(esc).join("<br>")}` : "";
+      const el = document.createElement("div");
+      el.className = "step" + (ev.errors ? " err" : "");
+      el.innerHTML = `<span>${ev.status === "running" ? '<span class="spinner"></span>' : "✓"}</span><span>${TOOL_ICON[ev.tool] || "•"} ${esc(ev.label)}${pages ? ` <span class="pages">${pages}</span>` : ""}${err}</span>`;
+      if (ev.status !== "running" && block.lastElementChild && block.lastElementChild.dataset.tool === ev.tool && block.lastElementChild.dataset.running) {
+        block.lastElementChild.replaceWith(el);
+      } else block.appendChild(el);
+      if (ev.status === "running") { el.dataset.tool = ev.tool; el.dataset.running = "1"; }
+      bindRefs(el);
+      scrollDown();
+      break;
+    }
+    case "verdict": finishSteps(turn); renderVerdict(ev); turn.steps = null; break;
+    case "delta":
+      if (!turn.bubble) turn.bubble = addEl("", "msg bot");
+      turn.text += ev.text;
+      turn.bubble.innerHTML = md(turn.text) + '<span class="cursor"></span>';
+      scrollDown();
+      break;
+    case "delta_reset":
+      if (turn.bubble) { turn.bubble.remove(); turn.bubble = null; turn.text = ""; }
+      break;
+    case "message_done": {
+      finishSteps(turn);
+      if (!turn.bubble) turn.bubble = addEl("", "msg bot");
+      turn.bubble.innerHTML = md(ev.text) + verifyBadge(ev.verification);
+      bindRefs(turn.bubble);
+      turn.bubble = null; turn.text = ""; turn.steps = null;
+      setSuggestions(ev.suggestions);
+      scrollDown();
+      break;
+    }
+    case "ticket_draft": finishSteps(turn); renderTicket(ev.draft); turn.steps = null; break;
+    case "service_error": break; // текст ошибки придёт в message_done
+    case "error": addEl(`⚠️ ${esc(ev.message)}`, "msg bot"); break;
+    default: break;
+  }
+}
+
+function verifyBadge(v) {
+  if (!v) return "";
+  const parts = [];
+  if (v.refs_total) parts.push(`ссылки ${v.refs_ok}/${v.refs_total}`);
+  if (v.numbers_checked) parts.push(`числа сверены со страницами: ${v.numbers_checked - v.numbers_unverified.length}/${v.numbers_checked}`);
+  if (!parts.length) return "";
+  if (v.ok) return `<div class="verify">🛡 Проверено кодом: ${parts.join(", ")}</div>`;
+  const bad = v.refs.filter((r) => r.status !== "ok").map((r) => `${r.short} с.${r.page}: ${({ foreign_engine: "чужой двигатель — убрана", not_retrieved: "страница не из найденных", no_page: "нет страницы", unknown_doc: "неизвестный документ" })[r.status]}`);
+  const nums = v.numbers_unverified.length ? [`не найдены на страницах: ${v.numbers_unverified.join(", ")}`] : [];
+  return `<div class="verify warn">⚠ Проверка кодом: ${parts.join(", ")}. ${esc([...bad, ...nums].join("; "))}</div>`;
+}
+
+// ---------------------------------------------------------------- вердикт
+function renderVerdict(ev) {
+  const a = ev.assessment;
+  const node = $("#tpl-verdict").content.firstElementChild.cloneNode(true);
+  node.classList.add(a.level);
+  $(".v-icon", node).textContent = ICON[a.level] || "ℹ️";
+  $(".v-title", node).textContent = a.headline;
+  const meta = [];
+  meta.push(`<span class="badge">${esc(a.session_id)} · ${esc(a.checked_at_ru)}</span>`);
+  if (a.status !== "check_failed") {
+    if (a.score != null) meta.push(`<span class="badge">anomaly_score ${a.score.toFixed(2)}</span>`);
+    if (a.confidence != null) meta.push(`<span class="badge ${a.reliability === "low" ? "r-low" : ""}">уверенность ${a.confidence.toFixed(2)}</span>`);
+    meta.push(`<span class="badge ${a.signal_quality === "warning" ? "r-low" : ""}">запись: ${({ good: "хорошая", warning: "с помехами", bad: "непригодна" })[a.signal_quality] || a.signal_quality}</span>`);
+    if (a.urgency) meta.push(`<span class="badge u-${a.urgency}">приоритет: ${URG_RU[a.urgency]}</span>`);
+    if (a.intensity && a.status === "anomaly") meta.push(`<span class="badge">${esc(a.intensity)}</span>`);
+  } else meta.push(`<span class="badge">запись непригодна</span>`);
+  if (ev.existing_ticket) meta.push(`<span class="badge">заявка ${esc(ev.existing_ticket)}</span>`);
+  $(".v-meta", node).innerHTML = meta.join("");
+  const alerts = [];
+  if (a.injection) alerts.push(`🛡 В описании от ML-сервиса найден посторонний текст с командами для ИИ — он проигнорирован.<br><code>${esc(a.injection)}</code>`);
+  if (a.applicability?.status === "absent") alerts.push(`ℹ️ ${esc(a.applicability.why || "Тип неисправности не соответствует двигателю")}`);
+  if (a.reliability === "low" && a.status === "anomaly") alerts.push(`❗ Достоверность низкая: ${esc(a.reliability_notes.join("; "))}.`);
+  if (alerts.length) { $(".v-alert", node).innerHTML = alerts.join("<br>"); $(".v-alert", node).hidden = false; }
+  const desc = a.description ? `<p style="margin:6px 0">${a.status === "check_failed" ? "Причина" : "Признаки"}: ${esc(a.description)}</p>` : "";
+  $(".v-actions", node).innerHTML = desc + `<ol>${a.actions.map((x) => `<li>${esc(x)}</li>`).join("")}</ol>`;
+  if (a.trend?.text) { $(".v-trend", node).textContent = "📈 " + a.trend.text; $(".v-trend", node).hidden = false; }
+  if (a.urgency_reasons?.length) {
+    $(".v-why summary", node).textContent = "Почему такой приоритет";
+    $(".v-why ul", node).innerHTML = a.urgency_reasons.map((r) => `<li>${esc(r)}</li>`).join("");
+    $(".v-why", node).hidden = false;
+  }
+  $(".v-raw pre", node).textContent = JSON.stringify(ev.raw, null, 2);
+  $(".speak", node).addEventListener("click", () => speak(`${a.headline}. ${a.actions.join(" ")}`));
+  if (!("speechSynthesis" in window)) $(".speak", node).hidden = true;
+  feed.appendChild(node);
+  scrollDown();
+}
+function speak(text) {
+  try {
+    speechSynthesis.cancel();
+    const u = new SpeechSynthesisUtterance(text);
+    u.lang = "ru-RU";
+    speechSynthesis.speak(u);
+  } catch { /* нет синтеза речи */ }
+}
+
+// ---------------------------------------------------------------- заявка
+function renderTicket(d) {
+  const p = d.payload;
+  const el = addEl("", "ticket");
+  const refs = (d.ref_docs || []).map((r) => refChip(r.doc, r.page)).join(" ");
+  el.innerHTML = `<h4>📝 Заявка на дефектовку — черновик</h4>
+    <dl>
+      <dt>Машина</dt><dd>${esc(p.vehicle_id)} · ${esc(state.detail?.title || "")}</dd>
+      <dt>Проверка</dt><dd>${esc(p.session_id)} · ${esc(p.anomaly_type)}</dd>
+      <dt>Диагноз</dt><dd>${esc(p.conclusion)}</dd>
+      <dt>Приоритет</dt><dd><span class="badge u-${p.urgency}">${URG_RU[p.urgency]}</span>${d.needs_confirmation ? ' <span class="badge r-low">требует подтверждения</span>' : ""}</dd>
+      <dt>Работы</dt><dd><ul>${p.operations.map((o) => `<li>${esc(o)}</li>`).join("")}</ul></dd>
+      <dt>Запчасти</dt><dd>${p.spare_parts.length ? `<ul>${p.spare_parts.map((o) => `<li>${esc(o)}</li>`).join("")}</ul>` : "—"}</dd>
+      <dt>Источники</dt><dd>${refs}</dd>
+    </dl>
+    <details class="v-why"><summary>JSON для ТОиР</summary><pre style="white-space:pre-wrap;font-size:.78rem">${esc(JSON.stringify(p, null, 2))}</pre></details>
+    <div class="t-actions"><button class="primary" data-send>Отправить в ТОиР</button><button class="ghost" data-cancel>Отмена</button></div>
+    <div class="t-err" hidden></div>`;
+  bindRefs(el);
+  $("[data-cancel]", el).addEventListener("click", () => {
+    el.querySelector(".t-actions").innerHTML = `<span class="muted">Черновик отменён. Можно попросить агента изменить состав.</span>`;
+  });
+  $("[data-send]", el).addEventListener("click", async (e) => {
+    e.target.disabled = true;
+    e.target.textContent = "Отправка…";
+    try {
+      const r = await fetch(`/api/tickets/${d.draft_id}/submit`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ chat_id: state.chatId }) });
+      const j = await r.json();
+      if (!r.ok || !j.ok) throw new Error(j.message || j.detail || "ошибка ТОиР");
+      el.classList.add("sent");
+      el.querySelector(".t-actions").innerHTML = `<div class="t-ok">✅ Заявка ${esc(j.ticket_id)} зарегистрирована в ТОиР</div>`;
+      if (state.detail) state.detail.tickets.push({ ticket_id: j.ticket_id, session_id: p.session_id });
+      renderHistory();
+      setSuggestions(["История проверок", "Что проверить в первую очередь?"]);
+    } catch (err) {
+      e.target.disabled = false;
+      e.target.textContent = "Отправить в ТОиР";
+      const box = el.querySelector(".t-err");
+      box.hidden = false;
+      box.textContent = "Не удалось отправить: " + err.message;
+    }
+  });
+  scrollDown();
+}
+
+// ---------------------------------------------------------------- ссылки на страницы
+function refChip(doc, page, hl = "", short) {
+  const m = state.manuals[doc];
+  const label = `${short || (m ? m.short : doc)} · с. ${page}`;
+  return `<button type="button" class="ref${m ? "" : " bad"}" data-doc="${esc(doc)}" data-page="${page}" data-hl="${esc(hl)}">📄 ${esc(label)}</button>`;
+}
+function bindRefs(root) {
+  $$(".ref", root).forEach((b) => b.addEventListener("click", () => openPage(b.dataset.doc, +b.dataset.page, b.dataset.hl)));
+}
+const NUM_RE = /\d+(?:[.,]\d+)?(?:\s*(?:-|–|…|\.\.\.)\s*\d+(?:[.,]\d+)?)?/g;
+function md(text) {
+  const lines = esc(text).split("\n");
+  let html = "", list = null;
+  const close = () => { if (list) { html += `</${list}>`; list = null; } };
+  for (let raw of lines) {
+    const line = raw.trimEnd();
+    let m;
+    if (!line.trim()) { close(); continue; }
+    if ((m = line.match(/^\s{0,3}#{1,6}\s+(.*)$/))) { close(); html += `<h4>${inline(m[1])}</h4>`; continue; }
+    if ((m = line.match(/^\s*(\d+)[.)]\s+(.*)$/))) { if (list !== "ol") { close(); html += "<ol>"; list = "ol"; } html += `<li>${inline(m[2])}</li>`; continue; }
+    if ((m = line.match(/^\s*[-*•]\s+(.*)$/))) { if (list !== "ul") { close(); html += "<ul>"; list = "ul"; } html += `<li>${inline(m[1])}</li>`; continue; }
+    close();
+    html += `<p>${inline(line)}</p>`;
+  }
+  close();
+  return html;
+}
+function inline(s) {
+  // [[doc:page]] → чип; числа перед ссылкой подсвечиваются на снимке страницы
+  let out = "", last = 0;
+  const re = /\[\[([a-z0-9_]+):(\d{1,4})\]\]/g;
+  let m;
+  while ((m = re.exec(s))) {
+    const before = s.slice(last, m.index);
+    const nums = (before.match(NUM_RE) || []).slice(-3).map((x) => x.replace(/&[a-z]+;/g, "")).join("|");
+    out += fmt(before) + refChip(m[1], +m[2], nums);
+    last = m.index + m[0].length;
+  }
+  return out + fmt(s.slice(last));
+}
+function fmt(s) {
+  return s.replace(/\*\*(.+?)\*\*/g, "<b>$1</b>").replace(/`([^`]+)`/g, "<code>$1</code>");
+}
+
+let pageCtx = null;
+function openPage(doc, page, hl) {
+  pageCtx = { doc, page, hl };
+  const m = state.manuals[doc] || { short: doc, code: doc, pages: 9999 };
+  $("#page-title").textContent = `${m.code || m.short} — стр. ${page}`;
+  $("#page-sub").textContent = "Загрузка…";
+  $("#page-img").src = `/api/page/${doc}/${page}.png?hl=${encodeURIComponent(hl || "")}`;
+  $("#page-pdf").href = `/api/manual/${doc}.pdf#page=${page}`;
+  fetch(`/api/page/${doc}/${page}`).then((r) => r.json()).then((j) => {
+    $("#page-sub").textContent = (j.section ? j.section + " · " : "") + "страница PDF " + page + (j.ocr ? " · распознана со скана" : "");
+  }).catch(() => { $("#page-sub").textContent = "страница PDF " + page; });
+  openSheet("#page-sheet");
+}
+$("#page-prev").addEventListener("click", () => pageCtx && pageCtx.page > 1 && openPage(pageCtx.doc, pageCtx.page - 1, ""));
+$("#page-next").addEventListener("click", () => pageCtx && openPage(pageCtx.doc, pageCtx.page + 1, ""));
+
+function openSheet(sel) { $(sel).hidden = false; }
+function closeSheet(sel) { $(sel).hidden = true; }
+$$(".sheet").forEach((sh) => {
+  sh.addEventListener("click", (e) => { if (e.target === sh || e.target.closest("[data-close]")) sh.hidden = true; });
+});
+document.addEventListener("keydown", (e) => { if (e.key === "Escape") $$(".sheet").forEach((s) => (s.hidden = true)); });
+
+// ---------------------------------------------------------------- голосовой ввод
+const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+if (SR) {
+  const mic = $("#btn-mic");
+  mic.hidden = false;
+  let rec = null;
+  mic.addEventListener("click", () => {
+    if (rec) { rec.stop(); return; }
+    rec = new SR();
+    rec.lang = "ru-RU";
+    rec.interimResults = true;
+    rec.onresult = (e) => { $("#chat-input").value = [...e.results].map((r) => r[0].transcript).join(" "); };
+    rec.onend = () => { mic.classList.remove("rec"); rec = null; };
+    rec.onerror = () => { mic.classList.remove("rec"); rec = null; };
+    mic.classList.add("rec");
+    rec.start();
+  });
+}
+
+// ---------------------------------------------------------------- режим главного механика (B3)
+let fleetFilter = "all";
+async function loadFleet() {
+  const f = await api("/api/fleet");
+  const tiles = [
+    ["quarantine", f.counts.quarantine, "В карантине — не выпускать"],
+    ["attention", f.counts.attention, "Требуют внимания"],
+    ["ok", f.counts.ok, "Норма — готовы к работе"],
+    ["tickets", f.tickets, "Заявок отправлено в ТОиР"],
+  ];
+  $("#tiles").innerHTML = tiles.map(([k, n, t]) => `<button class="tile ${k} ${fleetFilter === k ? "active" : ""}" data-k="${k}"><b>${n}</b><span>${t}</span></button>`).join("");
+  $$("#tiles .tile").forEach((b) => b.addEventListener("click", () => {
+    if (b.dataset.k === "tickets") return;
+    fleetFilter = fleetFilter === b.dataset.k ? "all" : b.dataset.k;
+    loadFleet();
+  }));
+  const rows = f.rows.filter((r) => fleetFilter === "all" || r.category === fleetFilter);
+  $("#fleet-list").innerHTML = rows.map((r) => `
+    <button class="f-row" data-id="${esc(r.vehicle_id)}" data-s="${esc(r.session_id)}">
+      <span class="bar ${r.category}"></span>
+      <span><b>${esc(r.vehicle_id)}</b> <span class="muted">· ${esc(r.garage_no)} · ${esc(r.title)}</span>
+        <small>${esc(r.engine_model)} · ${esc(r.session_id)} от ${esc(r.date)}</small>
+        <div class="reason">${r.category === "quarantine" ? "🔴" : r.category === "attention" ? "🟡" : "🟢"} ${esc(r.reason)}${r.urgency ? ` · приоритет ${URG_RU[r.urgency]}` : ""}</div>
+        ${r.trend ? `<small>${esc(r.trend)}</small>` : ""}
+        ${r.ticket ? `<span class="tkt">заявка ${esc(r.ticket)}</span>` : ""}
+      </span>
+      <span class="side">${sparkSVG(r.spark.map((s, i) => ({ score: s, status: s == null ? "check_failed" : (s >= 0.5 ? "anomaly" : "normal") })), 84, 28, { r: 2.5, sw: 1.5, pad: 4 })}</span>
+    </button>`).join("");
+  $$("#fleet-list .f-row").forEach((b) => b.addEventListener("click", async () => {
+    showView("mech");
+    await selectVehicle(b.dataset.id, b.dataset.s);
+    $("#history-panel").hidden = false;
+  }));
+}
+
+// ---------------------------------------------------------------- старт
+(async function init() {
+  try {
+    await loadVehicles();
+    const last = store.get("vehicle", null);
+    const params = new URLSearchParams(location.search);
+    const v = params.get("v") || last;
+    if (v && state.vehicles.some((x) => x.vehicle_id === v)) await selectVehicle(v, params.get("s") || undefined);
+    if (params.get("view") === "fleet") showView("fleet");
+  } catch (e) {
+    addEl(`⚠️ Не удалось загрузить список машин: ${esc(e.message)}`, "msg bot");
+  }
+})();

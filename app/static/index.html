@@ -1,0 +1,117 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#0f2a4a">
+  <title>Цифровой механик</title>
+  <link rel="stylesheet" href="/static/style.css?v=1">
+</head>
+<body>
+  <header class="top">
+    <div class="brand">
+      <svg viewBox="0 0 24 24" class="logo" aria-hidden="true"><path d="M21.7 18.6 13.4 10.3a5.5 5.5 0 0 0-7.1-7.1l3.4 3.4-2.1 2.1-3.4-3.4a5.5 5.5 0 0 0 7.1 7.1l8.3 8.3a1.5 1.5 0 0 0 2.1-2.1z"/></svg>
+      <div><b>Цифровой механик</b><span>НейроДВС · акустическая диагностика</span></div>
+    </div>
+    <nav class="tabs" role="tablist">
+      <button class="tab active" data-view="mech" role="tab">Механик</button>
+      <button class="tab" data-view="fleet" role="tab">Парк</button>
+    </nav>
+  </header>
+
+  <main>
+    <!-- Экран механика -->
+    <section id="view-mech" class="view active">
+      <div class="vehicle-bar">
+        <button id="pick-vehicle" class="vehicle-btn">
+          <span class="dot" id="veh-dot"></span>
+          <span class="veh-main"><b id="veh-plate">Выберите машину</b><small id="veh-sub">госномер, модель, двигатель</small></span>
+          <span class="chev">▾</span>
+        </button>
+        <div class="session-row" id="session-row" hidden>
+          <label for="session-select">Проверка</label>
+          <select id="session-select"></select>
+          <button id="btn-history" class="ghost small" title="Динамика по проверкам">📈</button>
+        </div>
+        <div id="history-panel" class="history" hidden></div>
+        <button id="btn-diagnose" class="primary big" disabled>
+          <span>▶</span> Получить результат диагностики
+        </button>
+      </div>
+
+      <div id="feed" class="feed" aria-live="polite">
+        <div class="empty" id="empty">
+          <p><b>Как работать</b></p>
+          <ol>
+            <li>Выберите машину и проверку.</li>
+            <li>Нажмите «Получить результат диагностики» — вердикт за пару секунд.</li>
+            <li>Спросите про проверку, нормативы, ремонт — ответ со ссылкой на страницу руководства.</li>
+            <li>Создайте заявку на дефектовку и подтвердите отправку в ТОиР.</li>
+          </ol>
+        </div>
+      </div>
+
+      <div class="composer">
+        <div id="suggestions" class="suggestions"></div>
+        <form id="chat-form" autocomplete="off">
+          <textarea id="chat-input" rows="1" placeholder="Вопрос по машине или руководству…" disabled></textarea>
+          <button type="button" id="btn-mic" class="icon" title="Голосовой ввод" hidden>🎤</button>
+          <button type="submit" id="btn-send" class="icon send" title="Отправить" disabled>➤</button>
+        </form>
+      </div>
+    </section>
+
+    <!-- Экран главного механика -->
+    <section id="view-fleet" class="view">
+      <div class="fleet-head">
+        <h2>Состояние парка</h2>
+        <p class="muted">По последней проверке каждой машины. Нажмите на машину, чтобы открыть её историю и чат.</p>
+      </div>
+      <div class="tiles" id="tiles"></div>
+      <div class="filters" id="filters"></div>
+      <div class="fleet-list" id="fleet-list"></div>
+    </section>
+  </main>
+
+  <!-- Выбор машины -->
+  <div class="sheet" id="vehicle-sheet" hidden>
+    <div class="sheet-body">
+      <div class="sheet-head">
+        <input id="veh-search" type="search" placeholder="Госномер, гаражный №, модель…">
+        <button class="ghost" data-close>✕</button>
+      </div>
+      <div id="veh-list" class="veh-list"></div>
+    </div>
+  </div>
+
+  <!-- Просмотр страницы руководства -->
+  <div class="sheet" id="page-sheet" hidden>
+    <div class="sheet-body page-body">
+      <div class="sheet-head">
+        <div class="page-title"><b id="page-title"></b><small id="page-sub"></small></div>
+        <button class="ghost" data-close>✕</button>
+      </div>
+      <div class="page-img-wrap"><img id="page-img" alt="Страница руководства"></div>
+      <div class="page-actions">
+        <button class="ghost small" id="page-prev">◀ стр.</button>
+        <a id="page-pdf" class="ghost small" target="_blank" rel="noopener">Открыть PDF</a>
+        <button class="ghost small" id="page-next">стр. ▶</button>
+      </div>
+    </div>
+  </div>
+
+  <template id="tpl-verdict">
+    <div class="verdict">
+      <div class="v-head"><span class="v-icon"></span><div class="v-title"></div><button class="speak ghost small" title="Озвучить">🔊</button></div>
+      <div class="v-meta"></div>
+      <div class="v-alert" hidden></div>
+      <div class="v-actions"></div>
+      <div class="v-trend" hidden></div>
+      <details class="v-why" hidden><summary></summary><ul></ul></details>
+      <details class="v-raw"><summary>Ответ ML-сервиса (JSON)</summary><pre></pre></details>
+    </div>
+  </template>
+
+  <script src="/static/app.js?v=1"></script>
+</body>
+</html>

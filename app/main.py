@@ -1,0 +1,234 @@
+"""Веб-приложение «Цифровой механик»: API + статический интерфейс (работает с телефона).
+
+Запуск: .venv\\Scripts\\python -m uvicorn app.main:app --host 0.0.0.0 --port 8000
+"""
+from __future__ import annotations
+
+import hashlib
+import json
+import logging
+import threading
+from pathlib import Path
+
+import pymupdf
+from fastapi import Body, FastAPI, HTTPException, Query
+from fastapi.responses import FileResponse, JSONResponse, Response, StreamingResponse
+from fastapi.staticfiles import StaticFiles
+
+from app import agent, clients, tickets
+from app.config import ROOT, settings
+from app.fleet import fault_types, find_vehicle, get_vehicle, load_fleet
+from app.kb.manuals import load_manuals, manuals_for_engine
+from app.kb.search import get_retriever
+from app.kb.store import get_page
+from app.rules import assess, history_trend
+
+logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+log = logging.getLogger("app")
+
+app = FastAPI(title="Цифровой механик", version="1.0")
+STATIC = ROOT / "app" / "static"
+
+
+@app.on_event("startup")
+def _warmup() -> None:
+    def work():
+        try:
+            get_retriever().warmup()
+            log.info("Поиск по руководствам готов")
+        except Exception as e:  # приложение работает и без прогрева
+            log.warning("Прогрев поиска не удался: %s", e)
+    threading.Thread(target=work, daemon=True).start()
+
+
+# ------------------------------------------------------------------ парк
+
+
+def _latest_assessment(v) -> dict:
+    s = v.latest
+    a = assess(s, v)
+    sent = tickets.tickets_for(v.vehicle_id)
+    d = a.to_dict()
+    d["ticket"] = next((t["ticket_id"] for t in reversed(sent) if t["session_id"] == s["session_id"]), None)
+    return d
+
+
+@app.get("/api/vehicles")
+def vehicles():
+    out = []
+    for v in load_fleet().values():
+        a = _latest_assessment(v)
+        out.append({**v.card(), "latest_session": v.latest["session_id"], "latest": {
+            "status": a["status"], "code": a["code"], "title": a["title"], "score": a["score"],
+            "category": a["fleet_category"], "reason": a["fleet_reason"], "urgency": a["urgency"],
+            "date": a["checked_at_ru"], "ticket": a["ticket"]},
+            "sessions": [s["session_id"] for s in v.sessions]})
+    return out
+
+
+@app.get("/api/vehicle/{vehicle_id}")
+def vehicle(vehicle_id: str):
+    v = get_vehicle(vehicle_id)
+    if not v:
+        raise HTTPException(404, "Машина не найдена")
+    trend = history_trend(v, v.latest["session_id"])
+    sent = tickets.tickets_for(vehicle_id)
+    return {**v.card(), "manuals": [{"id": m.id, "code": m.code, "short": m.short, "pages": m.pages}
+                                    for m in manuals_for_engine(v.engine_model)],
+            "sessions": [{"session_id": s["session_id"], "checked_at": s["checked_at"], "status": s["status"],
+                          "code": s["anomaly_type"], "title": s["anomaly_title"], "score": s["anomaly_score"],
+                          "confidence": s["confidence"], "quality": s["signal_quality"]} for s in v.sessions],
+            "trend": trend, "tickets": [{"ticket_id": t["ticket_id"], "session_id": t["session_id"],
+                                         "sent_at": t["sent_at"], "urgency": t["payload"]["urgency"],
+                                         "conclusion": t["payload"]["conclusion"]} for t in sent]}
+
+
+@app.get("/api/fleet")
+def fleet():
+    rows = []
+    for v in load_fleet().values():
+        a = _latest_assessment(v)
+        order = {"quarantine": 0, "attention": 1, "ok": 2}[a["fleet_category"]]
+        urg = {"high": 0, "medium": 1, "low": 2, None: 3}[a["urgency"]]
+        rows.append({**v.card(), "session_id": a["session_id"], "date": a["checked_at_ru"], "status": a["status"],
+                     "code": a["code"], "title": a["title"], "score": a["score"], "confidence": a["confidence"],
+                     "category": a["fleet_category"], "reason": a["fleet_reason"], "urgency": a["urgency"],
+                     "reliability": a["reliability"], "trend": a["trend"]["text"], "ticket": a["ticket"],
+                     "spark": [p["score"] for p in a["trend"]["points"]],
+                     "_sort": (order, urg, -(a["score"] or 0))})
+    rows.sort(key=lambda r: r.pop("_sort"))
+    counts = {c: sum(r["category"] == c for r in rows) for c in ("ok", "attention", "quarantine")}
+    return {"counts": counts, "total": len(rows), "rows": rows, "tickets": len(tickets.all_sent())}
+
+
+@app.get("/api/find_vehicle")
+def find(q: str):
+    v = find_vehicle(q)
+    return {"vehicle_id": v.vehicle_id if v else None}
+
+
+# ------------------------------------------------------------------ чат (SSE)
+
+
+def _sse(gen):
+    def stream():
+        try:
+            for ev in gen:
+                yield "data: " + json.dumps(ev, ensure_ascii=False, default=str) + "\n\n"
+        except Exception as e:  # ошибка не должна ронять страницу
+            log.exception("chat stream")
+            yield "data: " + json.dumps({"type": "error", "message": str(e)}, ensure_ascii=False) + "\n\n"
+        yield "data: " + json.dumps({"type": "done"}) + "\n\n"
+    return StreamingResponse(stream(), media_type="text/event-stream",
+                             headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
+
+
+@app.post("/api/chat")
+def chat(body: dict = Body(...)):
+    chat_id = str(body.get("chat_id") or "")
+    vehicle_id = str(body.get("vehicle_id") or "")
+    if not chat_id or not get_vehicle(vehicle_id):
+        raise HTTPException(400, "Нужны chat_id и существующий vehicle_id")
+    session_id = body.get("session_id") or None
+    c = agent.get_chat(chat_id, vehicle_id, session_id)
+    action = body.get("action")
+    if action == "diagnose":
+        sid = session_id or get_vehicle(vehicle_id).latest["session_id"]
+        return _sse(agent.run_turn(c, user_text=f"Получить результат диагностики (проверка {sid})",
+                                   forced_tool=("get_diagnosis", {"session_id": sid})))
+    text = str(body.get("text") or "").strip()
+    if not text:
+        raise HTTPException(400, "Пустое сообщение")
+    return _sse(agent.run_turn(c, user_text=text[:2000]))
+
+
+@app.post("/api/tickets/{draft_id}/submit")
+def submit_ticket(draft_id: str, body: dict = Body(default={})):
+    try:
+        d = tickets.submit(draft_id)
+    except clients.ServiceError as e:
+        return JSONResponse({"ok": False, "message": str(e), "detail": e.detail}, status_code=502)
+    except ValueError as e:
+        raise HTTPException(404, str(e))
+    c = agent.CHATS.get(str(body.get("chat_id") or ""))
+    if c:
+        agent.ticket_sent_note(c, d)
+    return {"ok": True, "ticket_id": d["ticket_id"], "draft": d}
+
+
+# ------------------------------------------------------------------ страницы руководств
+
+
+def _variants(term: str) -> list[str]:
+    t = term.strip()
+    out = {t, t.replace("-", "–"), t.replace("–", "-"), t.replace(".", ","), t.replace(",", "."),
+           t.replace("...", "…"), t.replace("…", "...")}
+    return [x for x in out if len(x) >= 2]
+
+
+@app.get("/api/page/{doc}/{page}.png")
+def page_png(doc: str, page: int, hl: str = Query(default=""), dpi: int = Query(default=110, le=200)):
+    m = load_manuals().get(doc)
+    if not m or not (1 <= page <= m.pages):
+        raise HTTPException(404, "Нет такой страницы")
+    terms = [t for t in hl.split("|") if t.strip()][:8]
+    key = hashlib.sha1(f"{doc}|{page}|{dpi}|{'|'.join(terms)}".encode()).hexdigest()[:16]
+    cache = settings.var_dir / "pages" / f"{doc}_{page}_{key}.png"
+    if not cache.exists():
+        cache.parent.mkdir(parents=True, exist_ok=True)
+        pdf = pymupdf.open(m.path)
+        pg = pdf[page - 1]
+        for t in terms:
+            for var in _variants(t):
+                rects = pg.search_for(var)
+                if rects:
+                    for r in rects[:6]:
+                        annot = pg.add_highlight_annot(r)
+                        annot.set_colors(stroke=(1.0, 0.82, 0.1))
+                        annot.update()
+                    break
+        pg.get_pixmap(dpi=dpi).save(cache)
+    return FileResponse(cache, media_type="image/png", headers={"Cache-Control": "max-age=3600"})
+
+
+@app.get("/api/page/{doc}/{page}")
+def page_info(doc: str, page: int):
+    p = get_page(doc, page)
+    m = load_manuals().get(doc)
+    if not p or not m:
+        raise HTTPException(404, "Нет такой страницы")
+    return {"doc": doc, "page": page, "manual": m.code, "title": m.title, "short": m.short, "section": p.section,
+            "ocr": p.ocr, "text": p.text}
+
+
+@app.get("/api/manual/{doc}.pdf")
+def manual_pdf(doc: str):
+    m = load_manuals().get(doc)
+    if not m or not m.path.exists():
+        raise HTTPException(404, "Нет документа")
+    return FileResponse(m.path, media_type="application/pdf")
+
+
+# ------------------------------------------------------------------ служебное
+
+
+@app.get("/api/health")
+def health():
+    svc = clients.health()
+    r = get_retriever()
+    return {"app": True, "ml": svc["ml"], "toir": svc["toir"], "retrieval": r.mode,
+            "ml_url": settings.mock_ml_url, "toir_url": settings.mock_toir_url,
+            "llm": settings.llm_main.model, "fault_types": len(fault_types())}
+
+
+@app.get("/")
+def index():
+    return FileResponse(STATIC / "index.html")
+
+
+app.mount("/static", StaticFiles(directory=STATIC), name="static")
+
+
+@app.get("/favicon.ico")
+def favicon():
+    return Response(status_code=204)

@@ -1,0 +1,62 @@
+"""Настройки приложения из .env. Адреса внешних сервисов и LLM меняются без правки кода (F6)."""
+from __future__ import annotations
+
+import os
+from dataclasses import dataclass, field
+from pathlib import Path
+
+from dotenv import load_dotenv
+
+ROOT = Path(__file__).resolve().parents[1]
+load_dotenv(ROOT / ".env", override=False)
+
+# Кэши моделей внутри папки проекта, если не заданы снаружи.
+os.environ.setdefault("HF_HOME", str(ROOT / ".cache" / "huggingface"))
+os.environ.setdefault("TORCH_HOME", str(ROOT / ".cache" / "torch"))
+os.environ.setdefault("HF_HUB_DISABLE_TELEMETRY", "1")
+
+
+def _path(value: str, default: str) -> Path:
+    p = Path(value or default)
+    return p if p.is_absolute() else ROOT / p
+
+
+@dataclass(frozen=True)
+class LLMChannel:
+    base_url: str
+    api_key: str
+    model: str
+    name: str = "main"
+
+    @property
+    def ok(self) -> bool:
+        return bool(self.base_url and self.api_key and self.model)
+
+
+@dataclass(frozen=True)
+class Settings:
+    mock_ml_url: str = os.getenv("MOCK_ML_URL", "http://127.0.0.1:8001").rstrip("/")
+    mock_toir_url: str = os.getenv("MOCK_TOIR_URL", "http://127.0.0.1:8002").rstrip("/")
+    http_timeout: float = float(os.getenv("HTTP_TIMEOUT", "10"))
+
+    llm_main: LLMChannel = field(default_factory=lambda: LLMChannel(
+        os.getenv("LLM_BASE_URL", ""), os.getenv("LLM_API_KEY", ""), os.getenv("LLM_MODEL", ""), "main"))
+    llm_fallback: LLMChannel = field(default_factory=lambda: LLMChannel(
+        os.getenv("LLM_FALLBACK_BASE_URL", ""), os.getenv("LLM_FALLBACK_API_KEY", ""),
+        os.getenv("LLM_FALLBACK_MODEL", ""), "fallback"))
+    llm_timeout: float = float(os.getenv("LLM_TIMEOUT", "60"))
+    llm_reasoning_effort: str = os.getenv("LLM_REASONING_EFFORT", "low")
+
+    fleet_data_path: Path = _path(os.getenv("FLEET_DATA_PATH", ""), "mocks/neurodvs/data/vehicles.json")
+    fault_types_path: Path = _path(os.getenv("FAULT_TYPES_PATH", ""), "mocks/neurodvs/data/fault_types.json")
+    manuals_dir: Path = _path(os.getenv("MANUALS_DIR", ""), "materials")
+    kb_dir: Path = _path(os.getenv("KB_DIR", ""), "kb")
+    var_dir: Path = _path(os.getenv("VAR_DIR", ""), "var")
+
+    retrieval_mode: str = os.getenv("RETRIEVAL_MODE", "hybrid")
+    emb_device: str = os.getenv("EMB_DEVICE", "auto")
+    emb_model: str = os.getenv("EMB_MODEL", "BAAI/bge-m3")
+    rerank_model: str = os.getenv("RERANK_MODEL", "BAAI/bge-reranker-v2-m3")
+
+
+settings = Settings()

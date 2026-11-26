@@ -1,0 +1,23 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    {
+      "name": "mock-ml",
+      "runtimeExecutable": "D:\\AIKUZNICA\\.venv\\Scripts\\python.exe",
+      "runtimeArgs": ["-m", "uvicorn", "mock_ml.app:app", "--port", "8001", "--app-dir", "mocks/neurodvs"],
+      "port": 8001
+    },
+    {
+      "name": "mock-toir",
+      "runtimeExecutable": "D:\\AIKUZNICA\\.venv\\Scripts\\python.exe",
+      "runtimeArgs": ["-m", "uvicorn", "mock_toir.app:app", "--port", "8002", "--app-dir", "mocks/neurodvs"],
+      "port": 8002
+    },
+    {
+      "name": "app",
+      "runtimeExecutable": "D:\\AIKUZNICA\\.venv\\Scripts\\python.exe",
+      "runtimeArgs": ["-m", "uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000", "--reload", "--reload-dir", "app"],
+      "port": 8000
+    }
+  ]
+}
