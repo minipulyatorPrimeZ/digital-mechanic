@@ -112,6 +112,8 @@ TOOLS = [
                             "description": "Запчасти и материалы, которые могут понадобиться (может быть пусто)"},
             "references": {"type": "array", "items": {"type": "object", "properties": {
                 "doc": {"type": "string"}, "page": {"type": "integer"}}, "required": ["doc", "page"]},
-                "description": "Страницы руководства, на которых основаны работы"}},
+                "description": "Страницы руководства, на которых основаны работы"},
+            "repeat": {"type": "boolean",
+                       "description": "true только если механик явно попросил повторную заявку по той же проверке"}},
             "required": ["conclusion", "operations", "spare_parts", "references"]}}},
 ]

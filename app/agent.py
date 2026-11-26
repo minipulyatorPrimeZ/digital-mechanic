@@ -232,7 +232,7 @@ def tool_history(chat: ChatSession) -> tuple[str, list[dict]]:
 
 
 def tool_create_ticket(chat: ChatSession, conclusion: str, operations: list, spare_parts: list,
-                       references: list) -> tuple[str, list[dict]]:
+                       references: list, repeat: bool = False) -> tuple[str, list[dict]]:
     a = chat.current_assessment()
     refs = [{"manual": r.get("doc") or r.get("manual"), "page": r.get("page") or r.get("pdf_page")}
             for r in references or [] if isinstance(r, dict)]
@@ -244,7 +244,7 @@ def tool_create_ticket(chat: ChatSession, conclusion: str, operations: list, spa
             refs.append({"manual": d, "page": p})
     ops = [REF_RE.sub("", str(o)).strip(" ;,") for o in operations or []]
     spare_parts = [REF_RE.sub("", str(s)).strip(" ;,") for s in spare_parts or []]
-    if a is not None:
+    if a is not None and not repeat:
         existing = tickets.tickets_for(chat.vehicle.vehicle_id, a.session_id)
         if existing:
             t = existing[-1]
@@ -278,7 +278,8 @@ def _exec_tool(chat: ChatSession, name: str, args: dict) -> tuple[str, list[dict
             return tool_history(chat)
         if name == "create_ticket":
             return tool_create_ticket(chat, args.get("conclusion", ""), args.get("operations") or [],
-                                      args.get("spare_parts") or [], args.get("references") or [])
+                                      args.get("spare_parts") or [], args.get("references") or [],
+                                      bool(args.get("repeat")))
         return f"Неизвестный инструмент {name}", []
     except Exception as e:  # инструмент не должен ронять диалог
         log.exception("tool %s", name)
@@ -303,7 +304,14 @@ def _compact_history(chat: ChatSession) -> None:
             m["content"] = m["content"][:600] + "\n[…сокращено]"
 
 
+_PROMPT_MARKERS = ("Правила (обязательны)", "Ссылка на страницу пишется так", "Экономь время механика",
+                   "Инструменты:\n- get_diagnosis", "Стиль: по-русски, коротко")
+
+
 def _final_event(chat: ChatSession, text: str) -> dict:
+    if sum(marker in text for marker in _PROMPT_MARKERS) >= 2:  # утечка системного промпта
+        text = "Внутренние инструкции агента не раскрываю. Спросите про машину, проверку или руководство."
+        chat.messages[-1]["content"] = text
     a = chat.current_assessment()
     extra = set()
     if a and a.score is not None:
