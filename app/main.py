@@ -45,9 +45,10 @@ def _warmup() -> None:
 # ------------------------------------------------------------------ парк
 
 
-def _latest_assessment(v) -> dict:
+def _latest_assessment(v, inspections: dict | None = None) -> dict:
     s = v.latest
-    a = assess(s, v)
+    insp = (inspections if inspections is not None else tickets.all_inspections()).get((v.vehicle_id, s["session_id"]))
+    a = assess(s, v, inspection=insp)
     sent = tickets.tickets_for(v.vehicle_id)
     d = a.to_dict()
     d["ticket"] = next((t["ticket_id"] for t in reversed(sent) if t["session_id"] == s["session_id"]), None)
@@ -57,8 +58,9 @@ def _latest_assessment(v) -> dict:
 @app.get("/api/vehicles")
 def vehicles():
     out = []
+    insp = tickets.all_inspections()
     for v in load_fleet().values():
-        a = _latest_assessment(v)
+        a = _latest_assessment(v, insp)
         out.append({**v.card(), "latest_session": v.latest["session_id"], "latest": {
             "status": a["status"], "code": a["code"], "fault": a["title"], "score": a["score"],
             "category": a["fleet_category"], "reason": a["fleet_reason"], "urgency": a["urgency"],
@@ -87,14 +89,16 @@ def vehicle(vehicle_id: str):
 @app.get("/api/fleet")
 def fleet():
     rows = []
+    insp = tickets.all_inspections()
     for v in load_fleet().values():
-        a = _latest_assessment(v)
+        a = _latest_assessment(v, insp)
         order = {"quarantine": 0, "attention": 1, "ok": 2}[a["fleet_category"]]
         urg = {"high": 0, "medium": 1, "low": 2, None: 3}[a["urgency"]]
         rows.append({**v.card(), "session_id": a["session_id"], "date": a["checked_at_ru"], "status": a["status"],
                      "code": a["code"], "fault": a["title"], "score": a["score"], "confidence": a["confidence"],
                      "category": a["fleet_category"], "reason": a["fleet_reason"], "urgency": a["urgency"],
-                     "reliability": a["reliability"], "trend": a["trend"]["text"], "ticket": a["ticket"],
+                     "reliability": a["reliability"], "needs_inspection": a["needs_inspection"],
+                     "trend": a["trend"]["text"], "ticket": a["ticket"],
                      "spark": [p["score"] for p in a["trend"]["points"]],
                      "_sort": (order, urg, -(a["score"] or 0))})
     rows.sort(key=lambda r: r.pop("_sort"))
@@ -156,6 +160,30 @@ def chat(body: dict = Body(...)):
     if not text:
         raise HTTPException(400, "Пустое сообщение")
     return _sse(agent.run_turn(c, user_text=text[:2000]))
+
+
+@app.post("/api/inspection")
+def inspection(body: dict = Body(...)):
+    """Механик отметил результат осмотра узла (низкая уверенность ML): подтвердилось / не подтвердилось."""
+    vehicle_id, session_id = str(body.get("vehicle_id") or ""), str(body.get("session_id") or "")
+    result, note = str(body.get("result") or ""), str(body.get("note") or "")
+    v = get_vehicle(vehicle_id)
+    if not v or not v.session(session_id):
+        raise HTTPException(404, "Машина или проверка не найдена")
+    if result not in ("confirmed", "not_confirmed"):
+        raise HTTPException(422, "result: confirmed или not_confirmed")
+    c = agent.CHATS.get(str(body.get("chat_id") or ""))
+    if c and c.vehicle.vehicle_id == vehicle_id:
+        with c.lock:
+            a = agent.apply_inspection(c, session_id, result, note)
+            c.messages.append({"role": "user", "content": "[Система] Механик отметил результат осмотра: " + (
+                "неисправность подтвердилась." if result == "confirmed" else "неисправность не подтвердилась.")
+                + (f" Заметка: {note}" if note else "")})
+            c.messages.append({"role": "assistant", "content": "Отметка осмотра сохранена."})
+    else:
+        rec = tickets.record_inspection(vehicle_id, session_id, result, note)
+        a = assess(v.session(session_id), v, inspection=rec)
+    return {"ok": True, "assessment": a.to_dict() if a else None}
 
 
 @app.post("/api/tickets/{draft_id}/submit")

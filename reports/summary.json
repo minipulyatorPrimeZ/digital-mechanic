@@ -20,5 +20,12 @@
   "numbers_ok": "415/417",
   "avg_latency_s": 12.4,
   "errors": 0
+ },
+ "fleet": {
+  "sessions": 195,
+  "violations": 0,
+  "injections": 3,
+  "absent": 7,
+  "tickets_schema_ok": 62
  }
 }

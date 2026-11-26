@@ -70,3 +70,34 @@ def test_deterministic_replies():
     n = _chat("M333YK47", "S-0006").current_assessment()
     t2 = agent._deterministic_reply(n)
     assert "Отклонений не выявлено" in t2 and "F08" in t2
+
+
+def test_ticket_only_after_inspection_for_low_confidence(monkeypatch):
+    import sqlite3
+    from pathlib import Path
+
+    db = Path(__file__).resolve().parents[1] / ".tmp" / "test_inspections.db"
+    db.parent.mkdir(exist_ok=True)
+    db.unlink(missing_ok=True)
+    real_db = agent.tickets._db
+
+    def temp_db():
+        con = sqlite3.connect(db, check_same_thread=False)
+        con.execute(real_db().execute("SELECT sql FROM sqlite_master WHERE name='tickets'").fetchone()[0]
+                    .replace("CREATE TABLE", "CREATE TABLE IF NOT EXISTS"))
+        return con
+
+    monkeypatch.setattr(agent.tickets, "_db", temp_db)
+    chat = _chat("O263CH47", "S-0028")  # помехи, уверенность 0.58
+    chat.raw_results["S-0028"] = chat.vehicle.session("S-0028")
+    assert chat.current_assessment().needs_inspection
+    text, events = agent.tool_create_ticket(chat, "Неисправность генератора", ["Проверить генератор [[yamz236_re:40]]"],
+                                            [], [])
+    assert "осмотр" in text and not any(e["type"] == "ticket_draft" for e in events)
+    text, events = agent.tool_record_inspection(chat, "confirmed", "ремень проскальзывает")
+    assert any(e["type"] == "inspection" for e in events)
+    assert not chat.current_assessment().needs_inspection
+    text, events = agent.tool_create_ticket(chat, "Неисправность генератора", ["Проверить генератор [[yamz236_re:40]]"],
+                                            [], [])
+    draft = next(e["draft"] for e in events if e["type"] == "ticket_draft")
+    assert draft["inspection"]["result"] == "confirmed"

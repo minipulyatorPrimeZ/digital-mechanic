@@ -128,7 +128,18 @@ def load_conflicts() -> list[Conflict]:
     return _load(json.loads(path.read_text(encoding="utf-8")))
 
 
-def conflicts_for(engine: str, pages: Iterable[tuple[str, int]] = (), text: str = "") -> list[Conflict]:
-    """Противоречия для двигателя машины: по найденным страницам или по теме вопроса."""
+def conflicts_for(engine: str, pages: Iterable[tuple[str, int]] = (), text: str = "",
+                  need_both: bool = False) -> list[Conflict]:
+    """Противоречия для двигателя машины: по найденным страницам и/или по теме текста.
+
+    need_both — страница из противоречия найдена И текст (запрос, вопрос) по его теме: на одной странице таблицы
+    моментов бывает несколько противоречий, механику нужны только те, о которых он спрашивает."""
     pages = set(pages)
-    return [c for c in load_conflicts() if engine in c.engines and (c.pages() & pages or (text and c.about(text)))]
+    out = []
+    for c in load_conflicts():
+        if engine not in c.engines:
+            continue
+        on_page, on_topic = bool(c.pages() & pages), bool(text) and c.about(text)
+        if (on_page and on_topic) if need_both else (on_page or on_topic):
+            out.append(c)
+    return out

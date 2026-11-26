@@ -301,6 +301,7 @@ function handleEvent(ev, turn) {
       break;
     }
     case "ticket_draft": finishSteps(turn); renderTicket(ev.draft); turn.steps = null; break;
+    case "inspection": onInspection(ev.result, ev.assessment, null); break;
     case "service_error": break; // текст ошибки придёт в message_done
     case "error": addEl(`⚠️ ${esc(ev.message)}`, "msg bot"); break;
     default: break;
@@ -371,18 +372,54 @@ function renderVerdict(ev) {
     $(".v-why", node).hidden = false;
   }
   $(".v-raw pre", node).textContent = JSON.stringify(ev.raw, null, 2);
-  if (a.can_ticket && !ev.existing_ticket) {
-    const btn = document.createElement("button");
-    btn.className = "primary v-cta";
-    btn.textContent = "📝 Создать заявку на дефектовку";
-    btn.addEventListener("click", () => send("Создать заявку на дефектовку"));
-    $(".v-actions", node).after(btn);
-  }
+  if (a.needs_inspection) $(".v-actions", node).after(inspectRow(a));
+  else if (a.can_ticket && !ev.existing_ticket) $(".v-actions", node).after(ticketCta(a));
   bindRefs(node);
   $(".speak", node).addEventListener("click", () => speak(`${a.headline}. ${a.actions.join(" ")}`));
   if (!("speechSynthesis" in window)) $(".speak", node).hidden = true;
   feed.appendChild(node);
   scrollDown();
+}
+function ticketCta(a) {
+  const btn = document.createElement("button");
+  btn.className = "primary v-cta";
+  btn.textContent = "📝 Создать заявку на дефектовку";
+  btn.addEventListener("click", () => send("Создать заявку на дефектовку"));
+  return btn;
+}
+// Низкая уверенность ML: сначала осмотр узла на машине, механик отмечает результат (разъяснение заказчика)
+function inspectRow(a) {
+  const row = document.createElement("div");
+  row.className = "v-inspect";
+  row.innerHTML = `<div class="muted">Осмотрели узел на машине?</div>
+    <div class="vi-btns"><button class="primary" data-ok>✅ Подтверждаю неисправность</button><button class="ghost" data-no>↩ Не подтвердилось</button></div>`;
+  const mark = async (result) => {
+    $$("button", row).forEach((b) => (b.disabled = true));
+    try {
+      const j = await api("/api/inspection", { method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ chat_id: state.chatId, vehicle_id: a.vehicle_id, session_id: a.session_id, result }) });
+      onInspection(result, j.assessment, row);
+    } catch (e) {
+      $$("button", row).forEach((b) => (b.disabled = false));
+      addEl(`⚠️ Не удалось сохранить отметку: ${esc(e.message)}`, "msg bot");
+    }
+  };
+  $("[data-ok]", row).addEventListener("click", () => mark("confirmed"));
+  $("[data-no]", row).addEventListener("click", () => mark("not_confirmed"));
+  return row;
+}
+function onInspection(result, a, row) {
+  const rows = row ? [row] : $$(".v-inspect");
+  rows.forEach((r) => {
+    if (result === "confirmed") {
+      r.innerHTML = `<div class="vi-done">✅ Осмотр подтвердил неисправность — можно оформлять заявку.</div>`;
+      if (a && a.can_ticket) r.appendChild(ticketCta(a));
+    } else {
+      r.innerHTML = `<div class="vi-done">↩ Не подтвердилось — машина возвращается в рейс. Повторная проверка — при следующем заезде на ТО.</div>`;
+    }
+  });
+  setSuggestions(result === "confirmed" ? ["Создать заявку на дефектовку", "Какие запчасти могут понадобиться?"] : ["История проверок"]);
+  loadVehicles().catch(() => {});
 }
 function speak(text) {
   try {
@@ -403,7 +440,7 @@ function renderTicket(d) {
       <dt>Машина</dt><dd>${esc(p.vehicle_id)} · ${esc(state.detail?.title || "")}</dd>
       <dt>Проверка</dt><dd>${esc(p.session_id)} · ${esc(p.anomaly_type)}</dd>
       <dt>Диагноз</dt><dd>${esc(p.conclusion)}</dd>
-      <dt>Приоритет</dt><dd><span class="badge u-${p.urgency}">${URG_RU[p.urgency]}</span>${d.needs_confirmation ? ' <span class="badge r-low">требует подтверждения</span>' : ""}</dd>
+      <dt>Приоритет</dt><dd><span class="badge u-${p.urgency}">${URG_RU[p.urgency]}</span>${d.inspection?.result === "confirmed" ? ' <span class="badge">подтверждено осмотром</span>' : ""}</dd>
       <dt>Работы</dt><dd><ul>${p.operations.map((o) => `<li>${esc(o)}</li>`).join("")}</ul></dd>
       <dt>Запчасти</dt><dd>${p.spare_parts.length ? `<ul>${p.spare_parts.map((o) => `<li>${esc(o)}</li>`).join("")}</ul>` : "—"}</dd>
       <dt>Источники</dt><dd>${refs}</dd>
@@ -553,7 +590,7 @@ async function loadFleet() {
       <span class="bar ${r.category}"></span>
       <span><b>${esc(r.vehicle_id)}</b> <span class="muted">· ${esc(r.garage_no)} · ${esc(r.title)}</span>
         <small>${esc(r.engine_model)} · ${esc(r.session_id)} от ${esc(r.date)}</small>
-        <div class="reason">${r.category === "quarantine" ? "🔴" : r.category === "attention" ? "🟡" : "🟢"} ${esc(r.reason)}${r.urgency && r.category !== "quarantine" ? ` · приоритет ${URG_RU[r.urgency]}` : ""}${r.reliability === "low" ? " · нужна перезапись" : ""}</div>
+        <div class="reason">${r.category === "quarantine" ? "🔴" : r.category === "attention" ? "🟡" : "🟢"} ${esc(r.reason)}${r.urgency && r.category !== "quarantine" ? ` · приоритет ${URG_RU[r.urgency]}` : ""}${r.needs_inspection ? " · проверить осмотром" : ""}</div>
         ${r.trend ? `<small>${esc(r.trend)}</small>` : ""}
         ${r.ticket ? `<span class="tkt">заявка ${esc(r.ticket)}</span>` : ""}
       </span>

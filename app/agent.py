@@ -44,6 +44,7 @@ class ChatSession:
     seen: dict = field(default_factory=dict)          # (doc, page) -> {short, section}
     assessments: dict = field(default_factory=dict)   # session_id -> Assessment
     drafts: dict = field(default_factory=dict)
+    raw_results: dict = field(default_factory=dict)     # session_id -> ответ /diagnose (для пересчёта после осмотра)
     turn_conflicts: dict = field(default_factory=dict)  # противоречия в руководствах, найденные за этот ход
     turn_question: str = ""
     lock: threading.Lock = field(default_factory=threading.Lock)
@@ -100,9 +101,13 @@ def _mark_seen(chat: ChatSession, doc: str, page: int, section: str = "") -> Non
 
 
 def _surface_conflicts(chat: ChatSession, pages=(), text: str = "") -> str:
-    """Противоречия в руководствах по найденным страницам или теме запроса — модели вместе с результатом."""
+    """Противоречия в руководствах — модели вместе с результатом инструмента.
+
+    Без страниц — по теме вопроса механика; со страницами — только если страница противоречия найдена и запрос
+    или вопрос по его теме."""
     notes = []
-    for c in conflicts_for(chat.engine, pages, text):
+    pages = list(pages)
+    for c in conflicts_for(chat.engine, pages, text, need_both=bool(pages)):
         if c.id in chat.turn_conflicts:
             continue
         chat.turn_conflicts[c.id] = c
@@ -125,7 +130,8 @@ def _fmt_hits(chat: ChatSession, hits: list, title: str, query: str = "") -> str
         lines.append(f"\n[[{h.doc}:{h.page}]] «{m.code}», стр. {h.page}"
                      + (f", раздел «{h.section}»" if h.section else "") + f" (релевантность {h.score:.2f})")
         lines.append(h.snippet.strip()[:1400])
-    return "\n".join(lines) + _surface_conflicts(chat, [(h.doc, h.page) for h in hits], query)
+    return "\n".join(lines) + _surface_conflicts(chat, [(h.doc, h.page) for h in hits],
+                                                 f"{query} {chat.turn_question}")
 
 
 def tool_get_diagnosis(chat: ChatSession, session_id: str | None = None) -> tuple[str, list[dict]]:
@@ -139,7 +145,8 @@ def tool_get_diagnosis(chat: ChatSession, session_id: str | None = None) -> tupl
         return (f"Ошибка: {e}. Результата проверки нет — никаких выводов о двигателе не делай, "
                 f"предложи повторить запрос позже."), events
     existing = tickets.tickets_for(v.vehicle_id, sid)
-    a = assess(result, v, existing[-1] if existing else None)
+    a = assess(result, v, existing[-1] if existing else None, tickets.inspection_for(v.vehicle_id, sid))
+    chat.raw_results[sid] = result
     chat.assessments[sid] = a
     chat.session_id = sid
     card = card_for(v.engine_model, a.code) if a.status == "anomaly" else None
@@ -180,6 +187,7 @@ def tool_get_diagnosis(chat: ChatSession, session_id: str | None = None) -> tupl
         return "\n".join(lines), events
     lines.append(f"Приоритет (рассчитан кодом): {a.urgency}. Обоснование: {'; '.join(a.urgency_reasons)}.")
     lines.append("Действия системы: " + " ".join(a.actions))
+    lines.append(_inspection_note(a))
     if a.ticket_block:
         lines.append(a.ticket_block)
 
@@ -193,10 +201,64 @@ def tool_get_diagnosis(chat: ChatSession, session_id: str | None = None) -> tupl
     hits = get_retriever().search(query, v.engine_model, k=5)
     lines.append("\n" + _fmt_hits(chat, hits, "Страницы руководства по признакам"))
     if card and card.get("status") != "absent":
-        lines.append(_surface_conflicts(chat, [(r["doc"], int(r["page"])) for r in card.get("refs", [])]))
+        lines.append(_surface_conflicts(chat, [(r["doc"], int(r["page"])) for r in card.get("refs", [])],
+                                        card.get("text", "")))
     events.append({"type": "step", "tool": "search_manual", "label": f"Поиск в руководстве по признакам «{a.title}»",
                    "pages": [h.to_dict() for h in hits]})
     return "\n".join(lines), events
+
+
+def _inspection_note(a: Assessment) -> str:
+    if a.status != "anomaly" or a.reliability != "low":
+        return ""
+    if a.needs_inspection:
+        return ("Уверенность ML низкая: повторную запись НЕ предлагай. Механик проверяет узел на машине по шагам "
+                "«Что проверить» и отмечает результат (кнопка в карточке или сообщает тебе — тогда вызови "
+                "record_inspection). Подтвердилось — заявка на дефектовку; нет — машина возвращается в рейс. "
+                "До подтверждения заявку не создавай.")
+    res = (a.inspection or {}).get("result")
+    if res == "confirmed":
+        note = (a.inspection or {}).get("note")
+        return "Механик подтвердил неисправность осмотром" + (f": {note}" if note else "") + ". Заявку оформлять можно."
+    if res == "not_confirmed":
+        return "Механик осмотрел узел — неисправность не подтвердилась, машина возвращается в рейс. Заявка не нужна."
+    return ""
+
+
+def apply_inspection(chat: ChatSession, session_id: str, result: str, note: str = "") -> Assessment | None:
+    """Отметка осмотра (кнопка механика или его слова в чате) → пересчёт вердикта этой проверки."""
+    rec = tickets.record_inspection(chat.vehicle.vehicle_id, session_id, result, note)
+    raw = chat.raw_results.get(session_id)
+    if raw is None:
+        try:
+            raw = clients.diagnose(chat.vehicle.vehicle_id, session_id)
+        except clients.ServiceError:
+            raw = chat.vehicle.session(session_id)
+    if raw is None:
+        return None
+    existing = tickets.tickets_for(chat.vehicle.vehicle_id, session_id)
+    a = assess(raw, chat.vehicle, existing[-1] if existing else None, rec)
+    chat.assessments[session_id] = a
+    return a
+
+
+def tool_record_inspection(chat: ChatSession, result: str, note: str = "") -> tuple[str, list[dict]]:
+    a = chat.current_assessment()
+    if a is None or a.status != "anomaly":
+        return "Нет проверки с отклонением, к которой относится осмотр. Сначала получи результат диагностики.", []
+    if result not in ("confirmed", "not_confirmed"):
+        return "result должен быть confirmed или not_confirmed.", []
+    prev = tickets.inspection_for(chat.vehicle.vehicle_id, a.session_id)
+    if prev:  # отметку ставит механик один раз; модель её не переписывает
+        return ("Результат осмотра уже отмечен механиком: "
+                + ("подтвердилось" if prev["result"] == "confirmed" else "не подтвердилось") + ". "
+                + _inspection_note(a)), []
+    # заметка — слова самого механика из его сообщения, а не пересказ модели
+    a = apply_inspection(chat, a.session_id, result, chat.turn_question[:300] or note)
+    label = "Осмотр: неисправность подтверждена" if result == "confirmed" else "Осмотр: не подтвердилось"
+    return (_inspection_note(a) or "Отметка сохранена."), [
+        {"type": "inspection", "result": result, "note": note, "assessment": a.to_dict() if a else None},
+        {"type": "step", "tool": "record_inspection", "label": label}]
 
 
 def tool_search(chat: ChatSession, query: str) -> tuple[str, list[dict]]:
@@ -220,7 +282,7 @@ def tool_read_page(chat: ChatSession, doc: str, page: int) -> tuple[str, list[di
     head = f"[[{doc_id}:{p.page}]] «{m.code}», стр. {p.page}" + (f", раздел «{p.section}»" if p.section else "")
     if p.ocr:
         head += " (страница распознана со скана)"
-    return head + "\n" + p.text[:6000] + _surface_conflicts(chat, [(doc_id, p.page)]), [{"type": "step", "tool": "read_page",
+    return head + "\n" + p.text[:6000] + _surface_conflicts(chat, [(doc_id, p.page)], chat.turn_question), [{"type": "step", "tool": "read_page",
                                          "label": f"Открыта страница: {m.short}, с. {p.page}",
                                          "pages": [{"doc": doc_id, "page": p.page, "short": m.short,
                                                     "section": p.section}]}]
@@ -299,6 +361,8 @@ def _exec_tool(chat: ChatSession, name: str, args: dict) -> tuple[str, list[dict
             return tool_create_ticket(chat, args.get("conclusion", ""), args.get("operations") or [],
                                       args.get("spare_parts") or [], args.get("references") or [],
                                       bool(args.get("repeat")))
+        if name == "record_inspection":
+            return tool_record_inspection(chat, str(args.get("result", "")), str(args.get("note", "") or ""))
         return f"Неизвестный инструмент {name}", []
     except Exception as e:  # инструмент не должен ронять диалог
         log.exception("tool %s", name)
@@ -309,7 +373,7 @@ def _exec_tool(chat: ChatSession, name: str, args: dict) -> tuple[str, list[dict
 
 TOOL_LABEL = {"get_diagnosis": "Запрос к ML-сервису диагностики", "search_manual": "Поиск в руководстве",
               "read_page": "Чтение страницы руководства", "get_vehicle_history": "История машины",
-              "create_ticket": "Подготовка заявки"}
+              "create_ticket": "Подготовка заявки", "record_inspection": "Отметка результата осмотра"}
 
 
 def _compact_history(chat: ChatSession) -> None:
@@ -388,6 +452,8 @@ def suggestions(chat: ChatSession) -> list[str]:
         return ["История проверок", "Какое давление масла должно быть?"]
     if a.applicability.get("status") == "absent":
         return ["Что могут означать такие признаки?", "История проверок"]
+    if a.needs_inspection:
+        return ["Как проверить по шагам?", "Можно ли своим ходом перегнать машину на базу?"]
     out = ["Можно ли своим ходом перегнать машину на базу?", "Как проверить по шагам?"]
     if a.can_ticket and not tickets.tickets_for(chat.vehicle.vehicle_id, a.session_id):
         out.append("Создать заявку на дефектовку")

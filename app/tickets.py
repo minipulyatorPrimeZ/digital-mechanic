@@ -67,6 +67,9 @@ def build_draft(*, vehicle, assessment, conclusion: str, operations: list[str], 
         return None, ["Сначала нужно получить результат диагностики этой проверки."]
     if not assessment.can_ticket:
         return None, [assessment.ticket_block or "Заявка по этой проверке не оформляется."]
+    if assessment.needs_inspection:
+        return None, ["Уверенность ML низкая: заявка — только после осмотра узла на машине. Механик отмечает "
+                      "результат («Подтверждаю» в карточке вердикта или сообщает в чате)."]
     allowed = {m.id for m in manuals_for_engine(vehicle.engine_model)}
     references, seen = [], set()
     for r in refs or []:
@@ -107,7 +110,7 @@ def build_draft(*, vehicle, assessment, conclusion: str, operations: list[str], 
         "payload": payload,
         "ref_docs": [{"doc": r["doc"], "page": r["pdf_page"]} for r in references],
         "urgency_reasons": assessment.urgency_reasons,
-        "needs_confirmation": assessment.reliability == "low",
+        "inspection": assessment.inspection or None,
         "created_at": datetime.now().isoformat(timespec="seconds"),
     }
     with _lock:
@@ -166,6 +169,45 @@ def tickets_for(vehicle_id: str, session_id: str | None = None, sent_only: bool 
     rows = con.execute(q + " ORDER BY created_at", args).fetchall()
     con.close()
     return [_row(r) for r in rows]
+
+
+# ------------------------------------------------------------------ осмотр механиком (низкая уверенность ML)
+
+
+def _inspections(con: sqlite3.Connection) -> sqlite3.Connection:
+    con.execute("""CREATE TABLE IF NOT EXISTS inspections (
+        vehicle_id TEXT, session_id TEXT, result TEXT, note TEXT, at TEXT, PRIMARY KEY (vehicle_id, session_id))""")
+    return con
+
+
+def record_inspection(vehicle_id: str, session_id: str, result: str, note: str = "") -> dict:
+    """Результат осмотра узла механиком: confirmed — неисправность подтвердилась, not_confirmed — нет."""
+    if result not in ("confirmed", "not_confirmed"):
+        raise ValueError("result: confirmed или not_confirmed")
+    rec = {"vehicle_id": vehicle_id, "session_id": session_id, "result": result, "note": (note or "").strip()[:500],
+           "at": datetime.now().isoformat(timespec="seconds")}
+    with _lock:
+        con = _inspections(_db())
+        con.execute("INSERT OR REPLACE INTO inspections VALUES (?,?,?,?,?)",
+                    (vehicle_id, session_id, result, rec["note"], rec["at"]))
+        con.commit()
+        con.close()
+    return rec
+
+
+def inspection_for(vehicle_id: str, session_id: str) -> dict | None:
+    con = _inspections(_db())
+    row = con.execute("SELECT vehicle_id, session_id, result, note, at FROM inspections WHERE vehicle_id=? AND "
+                      "session_id=?", (vehicle_id, session_id)).fetchone()
+    con.close()
+    return dict(zip(["vehicle_id", "session_id", "result", "note", "at"], row)) if row else None
+
+
+def all_inspections() -> dict[tuple[str, str], dict]:
+    con = _inspections(_db())
+    rows = con.execute("SELECT vehicle_id, session_id, result, note, at FROM inspections").fetchall()
+    con.close()
+    return {(r[0], r[1]): dict(zip(["vehicle_id", "session_id", "result", "note", "at"], r)) for r in rows}
 
 
 def all_sent() -> list[dict]:

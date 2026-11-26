@@ -133,6 +133,8 @@ class Assessment:
     injection: str = ""
     actions: list = field(default_factory=list)
     can_ticket: bool = False
+    needs_inspection: bool = False   # низкая уверенность ML: заявка только после подтверждения осмотром
+    inspection: dict = field(default_factory=dict)
     ticket_block: str | None = None
     fleet_category: str = "ok"
     fleet_reason: str = ""
@@ -222,8 +224,11 @@ def history_trend(vehicle: Vehicle, session_id: str) -> dict:
     return {"points": points, "text": text, "direction": direction}
 
 
-def assess(result: dict, vehicle: Vehicle, existing_ticket: dict | None = None) -> Assessment:
-    """Детерминированная оценка ответа /diagnose. Модель получает уже готовый вердикт и не может его изменить."""
+def assess(result: dict, vehicle: Vehicle, existing_ticket: dict | None = None,
+           inspection: dict | None = None) -> Assessment:
+    """Детерминированная оценка ответа /diagnose. Модель получает уже готовый вердикт и не может его изменить.
+
+    inspection — результат осмотра узла механиком (для проверок с низкой уверенностью ML)."""
     session = vehicle.session(result["session_id"]) or {}
     clean, injected = sanitize_description(result.get("description"))
     status = result["status"]
@@ -279,8 +284,9 @@ def assess(result: dict, vehicle: Vehicle, existing_ticket: dict | None = None) 
         a.level = "warn"
         a.headline = f"Отклонение «{a.title}» не подходит к двигателю {vehicle.engine_model}"
         a.actions = [
-            "Результат требует проверки: такого узла нет у двигателя этой машины или по нему нет данных в руководстве.",
-            "Повторите запись. Если признаки сохранятся — дефектовка двигателя специалистом.",
+            "Такого узла нет у двигателя этой машины или по нему нет данных в руководствах — процедуры по руководству нет.",
+            "Рекомендуется дефектовка двигателя специалистом по признакам из описания проверки.",
+            "Сообщите о несоответствии оператору диагностики: тип отклонения стоит перепроверить повторной записью.",
         ]
         a.ticket_block = ("В руководствах на этот двигатель нет процедуры для такого типа неисправности — "
                           "заявку с работами и ссылками сформировать нельзя. Рекомендуется дефектовка.")
@@ -294,7 +300,7 @@ def assess(result: dict, vehicle: Vehicle, existing_ticket: dict | None = None) 
                          else f"тип «{a.title}»: базовый приоритет {URGENCY_RU[base]}"]
     if a.reliability == "low":
         a.urgency_reasons.append("приоритет не повышается: " + "; ".join(a.reliability_notes)
-                                 + " — требуется подтверждение повторной записью")
+                                 + " — сначала неисправность подтверждается осмотром узла на машине")
     else:
         bump = []
         if a.score is not None and a.score >= 0.85 and (a.confidence or 0) >= 0.75:
@@ -318,10 +324,35 @@ def assess(result: dict, vehicle: Vehicle, existing_ticket: dict | None = None) 
     else:
         a.actions = ["Проверить узел по руководству — шаги ниже.", "Запланировать дефектовку."]
         a.fleet_category, a.fleet_reason = "attention", f"{a.code} {a.title}"
-    if a.reliability == "low":
-        a.level = "warn"
-        a.actions.insert(0, "Достоверность низкая — для подтверждения повторите запись.")
     a.can_ticket = True
+    if a.reliability == "low":
+        # Разъяснение заказчика: при низкой уверенности повторная запись не нужна — механик проверяет узел
+        # на машине; подтвердилось — заявка, нет — машина уходит в рейс. Ручная дефектовка без осмотра не делается.
+        insp = inspection or {}
+        if insp.get("result") == "not_confirmed":
+            a.inspection = insp
+            a.level = "ok"
+            a.headline = f"Отклонение «{a.title}» не подтвердилось осмотром"
+            a.actions = ["Машина возвращается в рейс.", "Повторите проверку при следующем заезде на ТО."]
+            a.can_ticket = False
+            a.ticket_block = "Осмотр не подтвердил неисправность — заявка на дефектовку не нужна."
+            a.fleet_category, a.fleet_reason = "ok", f"{a.code}: не подтвердилось осмотром {_fmt_date(insp.get('at'))}"
+            return a
+        if insp.get("result") == "confirmed":
+            a.inspection = insp
+            a.reliability_notes.append(f"неисправность подтверждена осмотром механика {_fmt_date(insp.get('at'))}")
+            a.actions.insert(0, "Осмотр подтвердил неисправность — оформите заявку на дефектовку.")
+            a.fleet_reason = f"{a.code} {a.title}: подтверждено осмотром"
+        else:
+            a.level = "warn"
+            a.needs_inspection = True
+            a.headline = f"Отклонение: {a.title} — подтвердите осмотром"
+            a.actions = ["Уверенность модели снижена — повторная запись не нужна: проверьте узел на машине по шагам ниже."]
+            if base == "high":
+                a.actions.append("До осмотра в рейс не выпускать: узел критичный.")
+            a.actions.append("Подтвердилось — отметьте «Подтверждаю» и оформите заявку на дефектовку. "
+                             "Не подтвердилось — машина возвращается в рейс.")
+            a.fleet_reason = f"{a.code} {a.title}: проверить осмотром — уверенность ML низкая"
     if existing_ticket:
         a.ticket_block = f"По этой проверке уже создана заявка {existing_ticket.get('ticket_id')}."
     return a
