@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="theme-color" content="#0f2a4a">
   <title>Цифровой механик</title>
-  <link rel="stylesheet" href="/static/style.css?v=6">
+  <link rel="stylesheet" href="/static/style.css?v=7">
 </head>
 <body>
   <header class="top">
@@ -16,6 +16,7 @@
     <nav class="tabs" role="tablist">
       <button class="tab active" data-view="mech" role="tab">Механик</button>
       <button class="tab" data-view="fleet" role="tab">Парк</button>
+      <button class="tab" data-view="audit" role="tab">Журнал</button>
     </nav>
   </header>
 
@@ -72,6 +73,19 @@
       <div class="fleet-list" id="fleet-list"></div>
       <div class="quality" id="quality"></div>
     </section>
+
+    <!-- Журнал (аудит): кто что спросил, что ответил агент, на что сослался, что проверил код -->
+    <section id="view-audit" class="view">
+      <div class="fleet-head">
+        <h2>Журнал агента</h2>
+        <p class="muted">Каждый вопрос и ответ: инструменты, страницы руководств, проверка кодом, время, токены и стоимость.
+          Отправленные заявки и отметки осмотра — тоже здесь.</p>
+      </div>
+      <div class="audit-sum" id="audit-sum"></div>
+      <div class="audit-tools"><a class="ghost small" href="/api/audit.csv" download>⬇ Выгрузить CSV</a>
+        <button class="ghost small" id="audit-refresh">↻ Обновить</button></div>
+      <div class="audit-list" id="audit-list"></div>
+    </section>
   </main>
 
   <!-- Выбор машины -->
@@ -115,6 +129,6 @@
     </div>
   </template>
 
-  <script src="/static/app.js?v=6"></script>
+  <script src="/static/app.js?v=7"></script>
 </body>
 </html>

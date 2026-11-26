@@ -1,9 +1,11 @@
 """Один вопрос агенту из консоли (для отладки): .venv\\Scripts\\python scripts\\ask.py <vehicle_id> "вопрос" [--diag S-0001]"""
+import os
 import sys
 import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+os.environ.setdefault("AUDIT_DB", str(Path(__file__).resolve().parents[1] / "var" / "audit_runs.db"))
 
 from app import agent  # noqa: E402
 

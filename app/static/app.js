@@ -28,6 +28,7 @@ function showView(v) {
   $$(".tab").forEach((b) => b.classList.toggle("active", b.dataset.view === v));
   $$(".view").forEach((s) => s.classList.toggle("active", s.id === "view-" + v));
   if (v === "fleet") loadFleet();
+  if (v === "audit") loadAudit();
 }
 
 // ---------------------------------------------------------------- выбор машины
@@ -616,6 +617,35 @@ async function loadQuality() {
     $("#quality").innerHTML = items.length ? `<details><summary>🛡 Автоматические проверки качества</summary><ul>${items.map((x) => `<li>${x}</li>`).join("")}</ul></details>` : "";
   } catch { /* нет отчёта — не показываем */ }
 }
+
+// ---------------------------------------------------------------- журнал (аудит)
+const KIND_RU = { diagnose: "🔧 Диагностика", question: "💬 Вопрос", ticket_sent: "📝 Заявка отправлена", inspection: "🔍 Осмотр", plate: "📷 Госномер" };
+async function loadAudit() {
+  let j;
+  try { j = await api("/api/audit?limit=150"); } catch (e) { $("#audit-list").innerHTML = `⚠️ ${esc(e.message)}`; return; }
+  const s = j.summary;
+  const usd = (x) => "$" + (x || 0).toFixed(4);
+  $("#audit-sum").innerHTML = [
+    [s.turns, "ходов диалога"], [s.avg_latency_s + " с", "среднее время ответа"],
+    [Math.round((s.avg_prompt_tokens || 0) + (s.avg_completion_tokens || 0)), "токенов на ответ"],
+    [usd(s.avg_cost_usd), "стоимость ответа"], [usd(s.avg_cycle_cost_usd), "цикл: проверка + вопросы + заявка"],
+  ].map(([b, t]) => `<div><b>${esc(b)}</b><span>${esc(t)}</span></div>`).join("");
+  $("#audit-list").innerHTML = j.rows.map((r) => {
+    const t = new Date(r.ts).toLocaleString("ru-RU", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" });
+    const v = r.verification;
+    const ver = v && v.refs_total != null ? ` · 🛡 ссылки ${v.refs_ok}/${v.refs_total}, числа ${(v.numbers_checked || 0) - (v.numbers_unverified || []).length}/${v.numbers_checked || 0}` : "";
+    const tok = r.llm_calls ? ` · ${r.prompt_tokens + r.completion_tokens} ток. · $${r.cost_usd.toFixed(4)}` : "";
+    const q = r.question || (r.detail ? JSON.stringify(r.detail.ticket_id || r.detail.result || r.detail.plate || r.detail.draft_id || "") : "");
+    const tools = (r.tools || []).map((x) => `${x.label}${x.pages && x.pages.length ? " [" + x.pages.slice(0, 4).join(", ") + "]" : ""}`).join(" → ");
+    const conf = r.conflicts && r.conflicts.length ? ` · ⚠ противоречие ${r.conflicts.join(", ")}` : "";
+    return `<details class="a-row ${r.status !== "ok" ? "err" : ""}"><summary>
+        <span class="a-meta">${esc(t)} · ${esc(KIND_RU[r.kind] || r.kind)} · ${esc(r.vehicle_id || "")} ${esc(r.session_id || "")}${r.latency ? " · " + r.latency.toFixed(1) + " с" : ""}${esc(tok)}${esc(ver)}${esc(conf)}${r.status !== "ok" ? " · " + esc(r.status) : ""}</span>
+        <span class="a-q">${esc(q)}</span></summary>
+      <div class="a-body">${tools ? `<div class="a-tools">🔧 ${esc(tools)}</div>` : ""}${r.answer ? md(r.answer) : `<pre style="white-space:pre-wrap;font-size:.8rem">${esc(JSON.stringify(r.detail, null, 2))}</pre>`}</div></details>`;
+  }).join("") || `<p class="muted">Журнал пуст — задайте вопрос агенту.</p>`;
+  $$("#audit-list .a-row").forEach((d) => bindRefs(d));
+}
+$("#audit-refresh").addEventListener("click", loadAudit);
 
 // ---------------------------------------------------------------- старт
 (async function init() {

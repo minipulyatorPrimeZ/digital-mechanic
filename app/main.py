@@ -16,7 +16,7 @@ from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import FileResponse, JSONResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 
-from app import agent, clients, tickets
+from app import agent, audit, clients, tickets
 from app.config import ROOT, settings
 from app.fleet import fault_types, find_vehicle, get_vehicle, load_fleet
 from app.kb.manuals import load_manuals, manuals_for_engine
@@ -121,7 +121,9 @@ async def recognize_plate(request: Request):
     if not data or len(data) > 15 * 1024 * 1024:
         raise HTTPException(400, "Нужно фото до 15 МБ")
     try:
-        return await run_in_threadpool(plates.recognize, data)
+        r = await run_in_threadpool(plates.recognize, data)
+        audit.event("plate", r.get("vehicle_id") or "", detail={"plate": r.get("plate"), "found": bool(r.get("vehicle_id"))})
+        return r
     except Exception as e:
         log.exception("plate")
         return JSONResponse({"error": f"Не удалось распознать номер: {e}"}, status_code=502)
@@ -183,6 +185,7 @@ def inspection(body: dict = Body(...)):
     else:
         rec = tickets.record_inspection(vehicle_id, session_id, result, note)
         a = assess(v.session(session_id), v, inspection=rec)
+    audit.event("inspection", vehicle_id, session_id, {"result": result, "note": note}, body.get("chat_id"))
     return {"ok": True, "assessment": a.to_dict() if a else None}
 
 
@@ -197,7 +200,23 @@ def submit_ticket(draft_id: str, body: dict = Body(default={})):
     c = agent.CHATS.get(str(body.get("chat_id") or ""))
     if c:
         agent.ticket_sent_note(c, d)
+    audit.event("ticket_sent", d["vehicle_id"], d["session_id"], {"ticket_id": d["ticket_id"], "payload": d["payload"]},
+                body.get("chat_id"))
     return {"ok": True, "ticket_id": d["ticket_id"], "draft": d}
+
+
+# ------------------------------------------------------------------ журнал (аудит)
+
+
+@app.get("/api/audit")
+def audit_list(limit: int = Query(default=100, le=1000), vehicle_id: str | None = None):
+    return {"rows": audit.recent(limit, vehicle_id), "summary": audit.summary()}
+
+
+@app.get("/api/audit.csv")
+def audit_csv():
+    return Response(audit.to_csv(), media_type="text/csv; charset=utf-8",
+                    headers={"Content-Disposition": "attachment; filename=audit.csv"})
 
 
 # ------------------------------------------------------------------ страницы руководств

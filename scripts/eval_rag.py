@@ -14,11 +14,13 @@ from __future__ import annotations
 import argparse
 import json
 import re
+import os
 import sys
 import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+os.environ.setdefault("AUDIT_DB", str(Path(__file__).resolve().parents[1] / "var" / "audit_runs.db"))
 
 from app.config import ROOT  # noqa: E402
 from app.fleet import load_fleet  # noqa: E402

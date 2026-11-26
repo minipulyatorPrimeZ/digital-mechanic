@@ -113,10 +113,17 @@ def stream(messages: list[dict], *, tools: list | None = None, model: str | None
             if tools:
                 args["tools"] = tools
             t0 = time.time()
-            resp = _client(ch).chat.completions.create(**args)
+            try:  # расход токенов в стриме — для журнала и расчёта стоимости
+                resp = _client(ch).chat.completions.create(**args, stream_options={"include_usage": True})
+            except Exception as e:
+                if "stream_options" not in str(e):
+                    raise
+                resp = _client(ch).chat.completions.create(**args)
             content, calls = [], {}
-            finish = None
+            finish, usage = None, {}
             for chunk in resp:
+                if getattr(chunk, "usage", None):
+                    usage = chunk.usage.model_dump()
                 if not chunk.choices:
                     continue
                 choice = chunk.choices[0]
@@ -137,7 +144,7 @@ def stream(messages: list[dict], *, tools: list | None = None, model: str | None
                 finish = choice.finish_reason or finish
             yield {"type": "done", "content": "".join(content),
                    "tool_calls": [calls[i] for i in sorted(calls)], "finish_reason": finish,
-                   "channel": ch.name, "model": m, "latency": round(time.time() - t0, 2)}
+                   "channel": ch.name, "model": m, "latency": round(time.time() - t0, 2), "usage": usage}
             return
         except Exception as e:
             last_err = e

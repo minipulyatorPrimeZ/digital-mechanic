@@ -49,6 +49,10 @@ class Settings:
     llm_timeout: float = float(os.getenv("LLM_TIMEOUT", "60"))
     llm_reasoning_effort: str = os.getenv("LLM_REASONING_EFFORT", "low")
     llm_thinking: str = os.getenv("LLM_THINKING", "off")
+    # цена за 1 млн токенов, $ — для журнала и расчёта стоимости (по умолчанию: официальный API DeepSeek,
+    # deepseek-flash в часы пик, без скидки за кэш — оценка сверху; см. docs/economics.md)
+    price_in: float = float(os.getenv("LLM_PRICE_IN_PER_1M", "0.30"))
+    price_out: float = float(os.getenv("LLM_PRICE_OUT_PER_1M", "1.20"))
 
     fleet_data_path: Path = _path(os.getenv("FLEET_DATA_PATH", ""), "mocks/neurodvs/data/vehicles.json")
     fault_types_path: Path = _path(os.getenv("FAULT_TYPES_PATH", ""), "mocks/neurodvs/data/fault_types.json")

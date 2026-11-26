@@ -24,6 +24,29 @@ class Page:
     faults: list = field(default_factory=list)
 
 
+@lru_cache(maxsize=1)
+def _figures() -> dict:
+    p = settings.kb_dir / "figures.json"
+    return json.loads(p.read_text(encoding="utf-8")) if p.exists() else {}
+
+
+def figure_text(doc: str, page: int) -> str:
+    """Схемы порядка затяжки с рисунков страницы текстом (scripts/kb_07_figures.py, номера 1…N проверены кодом)."""
+    out = []
+    for f in _figures().get(f"{doc}:{page}", []):
+        rows, n = f["rows"], sum(len(r) for r in f["rows"])
+        head = f"[Схема с рисунка, номера переписаны по изображению страницы] {f.get('caption') or 'Порядок затяжки'}"
+        if f.get("subject"):
+            head += f" — {f['subject']}"
+        lines = [head + ". Расположение номеров на рисунке, ряды сверху вниз, слева направо:"]
+        for i, r in enumerate(rows, 1):
+            pos = " (верхний)" if i == 1 and len(rows) > 1 else " (нижний)" if i == len(rows) and len(rows) > 1 else ""
+            lines.append(f"ряд {i}{pos}: " + "  ".join(map(str, r)))
+        lines.append(f"Затягивать по возрастанию номеров: 1 → 2 → … → {n}. Где перед двигателя — смотрите рисунок.")
+        out.append("\n".join(lines))
+    return "\n\n".join(out)
+
+
 def _read_jsonl(path):
     if not path.exists():
         return []
@@ -46,6 +69,9 @@ def load_pages() -> dict[tuple[str, int], Page]:
                 else:  # таблица с текстовым слоем, где потеряны символы: добавляем распознанную копию
                     text = text + "\n\n[Та же страница, распознанная по изображению]\n" + o
                 ocr = True
+            fig = figure_text(m.id, rec["page"])
+            if fig:
+                text = text + "\n\n" + fig
             meta = metas.get(rec["page"], {})
             if meta.get("missing") or meta.get("error"):
                 meta = {}

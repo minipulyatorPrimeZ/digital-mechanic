@@ -14,12 +14,12 @@ import uuid
 from dataclasses import dataclass, field
 from typing import Iterator
 
-from app import clients, llm, tickets
+from app import audit, clients, llm, tickets
 from app.fleet import Vehicle, get_vehicle
 from app.kb.conflicts import Conflict, conflicts_for
 from app.kb.manuals import load_manuals, manuals_for_engine
 from app.kb.search import get_retriever
-from app.kb.store import get_page
+from app.kb.store import figure_text, get_page
 from app.prompts import TOOLS, system_prompt
 from app.rules import Assessment, assess, card_for
 from app.verify import strip_bad_refs, verify_answer
@@ -130,6 +130,9 @@ def _fmt_hits(chat: ChatSession, hits: list, title: str, query: str = "") -> str
         lines.append(f"\n[[{h.doc}:{h.page}]] «{m.code}», стр. {h.page}"
                      + (f", раздел «{h.section}»" if h.section else "") + f" (релевантность {h.score:.2f})")
         lines.append(h.snippet.strip()[:1400])
+        fig = figure_text(h.doc, h.page)
+        if fig and fig not in h.snippet:
+            lines.append(fig)
     return "\n".join(lines) + _surface_conflicts(chat, [(h.doc, h.page) for h in hits],
                                                  f"{query} {chat.turn_question}")
 
@@ -462,9 +465,63 @@ def suggestions(chat: ChatSession) -> list[str]:
 
 def run_turn(chat: ChatSession, user_text: str | None = None, forced_tool: tuple[str, dict] | None = None,
              note: str | None = None) -> Iterator[dict]:
-    """Один ход диалога. forced_tool — действие кнопки интерфейса (например, «Получить результат диагностики»)."""
+    """Один ход диалога. forced_tool — действие кнопки интерфейса (например, «Получить результат диагностики»).
+
+    Каждый ход записывается в журнал (app/audit.py): вопрос, шаги агента, ответ, ссылки, проверка, токены."""
     with chat.lock:
-        yield from _run_turn(chat, user_text, forced_tool, note)
+        rec = {"chat_id": chat.chat_id, "vehicle_id": chat.vehicle.vehicle_id, "engine": chat.engine,
+               "kind": "diagnose" if forced_tool else "question", "question": user_text or "", "tools": [],
+               "llm_calls": 0, "prompt_tokens": 0, "completion_tokens": 0, "status": "ok"}
+        t0 = time.time()
+        try:
+            for ev in _run_turn(chat, user_text, forced_tool, note):
+                _collect(rec, ev)
+                if ev["type"] != "llm_usage":
+                    yield ev
+        except GeneratorExit:
+            rec["status"] = "aborted"
+            raise
+        except Exception as e:
+            rec["status"], rec["answer"] = "error", f"Ошибка: {e}"
+            raise
+        finally:
+            rec["latency"] = round(time.time() - t0, 2)
+            rec["session_id"] = chat.session_id
+            audit.log(rec)
+
+
+def _collect(rec: dict, ev: dict) -> None:
+    """Что из событий хода попадает в журнал."""
+    t = ev["type"]
+    if t == "llm_usage":
+        u = ev.get("usage") or {}
+        rec["llm_calls"] += 1
+        rec["prompt_tokens"] += int(u.get("prompt_tokens") or 0)
+        rec["completion_tokens"] += int(u.get("completion_tokens") or 0)
+        rec["model"], rec["channel"] = ev.get("model"), ev.get("channel")
+    elif t == "step" and ev.get("status") != "running":
+        rec["tools"].append({"tool": ev.get("tool"), "label": ev.get("label"),
+                             "pages": [f"{p['doc']}:{p['page']}" for p in ev.get("pages") or []][:8]})
+    elif t == "verdict":
+        a = ev["assessment"]
+        rec["verdict"] = {k: a.get(k) for k in ("status", "code", "headline", "urgency", "reliability",
+                                                "fleet_category", "needs_inspection")}
+    elif t == "message_done":
+        rec["answer"] = ev.get("text")
+        rec["sources"] = [{"doc": s["doc"], "page": s["page"]} for s in ev.get("sources") or []]
+        v = ev.get("verification")
+        if v:
+            rec["verification"] = {k: v.get(k) for k in ("refs_ok", "refs_total", "numbers_checked",
+                                                         "numbers_unverified", "ok")}
+        rec["conflicts"] = [c["id"] for c in ev.get("conflicts") or []]
+    elif t == "ticket_draft":
+        p = ev["draft"]["payload"]
+        rec["detail"] = {"draft_id": ev["draft"]["draft_id"], "urgency": p["urgency"], "operations": p["operations"],
+                         "spare_parts": p["spare_parts"], "references": p["references"]}
+    elif t == "inspection":
+        rec["detail"] = {"inspection": ev.get("result")}
+    elif t == "error":
+        rec["status"] = "llm_error"
 
 
 def _run_turn(chat, user_text, forced_tool, note) -> Iterator[dict]:
@@ -532,6 +589,8 @@ def _run_turn(chat, user_text, forced_tool, note) -> Iterator[dict]:
                 yield {"type": "message_done", "text": fallback, "verification": None, "sources": [],
                        "suggestions": suggestions(chat)}
             return
+        yield {"type": "llm_usage", "usage": final.get("usage") or {}, "model": final.get("model"),
+               "channel": final.get("channel"), "latency": final.get("latency")}
         calls = final.get("tool_calls") or []
         if not calls or force_answer:
             text = _clean_model_text(final.get("content") or "".join(text_parts))
