@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="theme-color" content="#0f2a4a">
   <title>Цифровой механик</title>
-  <link rel="stylesheet" href="/static/style.css?v=12">
+  <link rel="stylesheet" href="/static/style.css?v=14">
 </head>
 <body>
   <header class="top">
@@ -111,6 +111,28 @@
     </div>
   </div>
 
+  <!-- «Веди меня»: шаги проверки по одному, голосом — руки свободны -->
+  <div class="guide" id="guide" hidden>
+    <div class="g-head"><b id="g-count"></b><button class="ghost" id="g-close" title="Выйти">✕</button></div>
+    <div class="g-progress" id="g-progress"></div>
+    <div class="g-text" id="g-text"></div>
+    <div class="g-heard muted" id="g-heard"></div>
+    <div class="g-answer" id="g-answer" hidden></div>
+    <div class="g-btns" id="g-steps">
+      <button class="ghost" id="g-back" title="Назад">◀</button>
+      <button class="ghost" id="g-repeat" title="Повторить">🔊</button>
+      <button class="ghost" id="g-mic" title="Слушать">🎤</button>
+      <button class="ghost g-issue" id="g-issue">⚠ Проблема</button>
+      <button class="primary" id="g-next">✅ Готово</button>
+    </div>
+    <div class="g-btns" id="g-final" hidden>
+      <button class="primary" id="g-ticket">📝 Заявка с результатами осмотра</button>
+      <button class="ghost" id="g-done">Закрыть</button>
+    </div>
+    <div class="g-hint muted">Говорите: «готово», «дальше», «назад», «повтори», «проблема: зазор 0,5…», «стоп» —
+      или спросите по шагу: «какой ключ нужен?»</div>
+  </div>
+
   <!-- Аудит документации заказчика: противоречия, покрытие типов неисправностей, несоответствия данных ML -->
   <div class="sheet" id="docaudit-sheet" hidden>
     <div class="sheet-body docaudit-body">
@@ -181,6 +203,6 @@
     </div>
   </template>
 
-  <script src="/static/app.js?v=12"></script>
+  <script src="/static/app.js?v=14"></script>
 </body>
 </html>

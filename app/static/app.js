@@ -298,6 +298,8 @@ function handleEvent(ev, turn) {
       if (!turn.bubble) turn.bubble = addEl("", "msg bot");
       turn.bubble.innerHTML = md(ev.text) + conflictsBlock(ev.conflicts) + sourcesBlock(ev.sources) + verifyBadge(ev.verification);
       bindRefs(turn.bubble);
+      addGuideButton(turn.bubble, ev.text);
+      if (guide.active) guideHearAnswer(ev.text);
       turn.bubble = null; turn.text = ""; turn.steps = null;
       setSuggestions(ev.suggestions);
       scrollDown();
@@ -338,6 +340,7 @@ function verifyBadge(v) {
 // ---------------------------------------------------------------- вердикт
 function renderVerdict(ev) {
   const a = ev.assessment;
+  state.lastAssessment = a;
   const node = $("#tpl-verdict").content.firstElementChild.cloneNode(true);
   node.classList.add(a.level);
   $(".v-icon", node).textContent = ICON[a.level] || "ℹ️";
@@ -682,6 +685,196 @@ async function loadQuality() {
     $("#quality").innerHTML = items.length ? `<details><summary>🛡 Автоматические проверки качества</summary><ul>${items.map((x) => `<li>${x}</li>`).join("")}</ul></details>` : "";
   } catch { /* нет отчёта — не показываем */ }
 }
+
+// ---------------------------------------------------------------- «Веди меня»: шаги голосом, руки свободны
+// Пожелание заказчика: механик в масле — телефон зачитывает шаг, механик говорит «готово», «дальше», «какой ключ?».
+// Отметки по шагам («готово», «проблема: зазор 0,5») уходят в заявку как результаты осмотра.
+const guide = { active: false, steps: [], i: 0, results: [], rec: null, listening: false, waitingAnswer: false };
+
+function extractSteps(text) {
+  // шаги — нумерованный список; приоритет у раздела «Что проверить» / «порядок» / «шаги»
+  const sections = [];
+  let cur = { title: "", items: [] };
+  for (const raw of (text || "").split("\n")) {
+    const line = raw.trim();
+    const m = line.match(/^(\d+)[.)]\s+(.*)$/);
+    if (m) { cur.items.push(m[2]); continue; }
+    if (/^(\*\*|#)/.test(line) || (!line && cur.items.length)) {
+      if (cur.items.length) sections.push(cur);
+      cur = { title: line.replace(/[*#]/g, "").trim(), items: [] };
+    }
+  }
+  if (cur.items.length) sections.push(cur);
+  if (!sections.length) return [];
+  const pref = sections.find((s) => /провер|шаг|порядок|как |что делать/i.test(s.title));
+  return (pref || sections.reduce((a, b) => (b.items.length > a.items.length ? b : a))).items;
+}
+function addGuideButton(bubble, text) {
+  const steps = extractSteps(text);
+  if (steps.length < 2) return;
+  const b = document.createElement("button");
+  b.className = "ghost small guide-btn";
+  b.textContent = `🎧 Веди меня по шагам (${steps.length})`;
+  b.addEventListener("click", () => startGuide(steps));
+  bubble.appendChild(b);
+}
+function sayable(t) {
+  return t.replace(/\[\[[a-z0-9_]+:\d+\]\]/g, "").replace(/\*\*/g, "")
+    .replace(/(\d+(?:[.,]\d+)?)\s*(?:–|-|…|\.\.\.)\s*(\d+(?:[.,]\d+)?)/g, "от $1 до $2")
+    .replace(/Н·м|Н·м|Н м/g, " ньютон-метров").replace(/кгс·м/g, " килограмм-сила-метров").replace(/\bмм\b/g, " миллиметров")
+    .replace(/°\s?C|°С/g, " градусов").replace(/МПа/g, " мегапаскаль").replace(/кПа/g, " килопаскаль")
+    .replace(/мин-1|мин⁻¹|об\/мин/g, " оборотов в минуту");
+}
+function speakThen(text, after) {
+  if (!("speechSynthesis" in window)) { after && after(); return; }
+  stopListening();
+  speechSynthesis.cancel();
+  const u = new SpeechSynthesisUtterance(sayable(text));
+  u.lang = "ru-RU";
+  u.onend = () => after && after();
+  u.onerror = () => after && after();
+  speechSynthesis.speak(u);
+}
+function startGuide(steps) {
+  Object.assign(guide, { active: true, steps, i: 0, results: steps.map(() => ({ status: "", note: "" })), waitingAnswer: false });
+  $("#guide").hidden = false;
+  showStep();
+}
+function showStep() {
+  const n = guide.steps.length, i = guide.i;
+  $("#g-count").textContent = `Шаг ${i + 1} из ${n}`;
+  $("#g-text").innerHTML = inline(esc(guide.steps[i]));
+  bindRefs($("#g-text"));
+  $("#g-answer").hidden = true;
+  $("#g-progress").innerHTML = guide.results.map((r, k) => `<span class="${k === i ? "cur" : ""} ${r.status}"></span>`).join("");
+  speakThen(`Шаг ${i + 1}. ${guide.steps[i]}`, listen);
+}
+function mark(status, note = "") {
+  guide.results[guide.i] = { status, note };
+  if (guide.i < guide.steps.length - 1) { guide.i += 1; showStep(); } else finishGuide();
+}
+function finishGuide() {
+  stopListening();
+  const issues = guide.results.map((r, k) => ({ ...r, k })).filter((r) => r.status === "issue");
+  const done = guide.results.filter((r) => r.status === "done").length;
+  const summary = `Выполнено шагов: ${done} из ${guide.steps.length}.` + (issues.length
+    ? " Найдено: " + issues.map((r) => `шаг ${r.k + 1} — ${r.note || "отклонение"}`).join("; ") + "." : " Отклонений по шагам не найдено.");
+  $("#g-count").textContent = "Осмотр закончен";
+  $("#g-text").textContent = summary;
+  $("#g-progress").innerHTML = guide.results.map((r) => `<span class="${r.status}"></span>`).join("");
+  $("#g-answer").hidden = true;
+  $("#g-final").hidden = false;
+  $("#g-steps").hidden = true;
+  guide.summary = summary;
+  guide.issues = issues;
+  // низкая уверенность ML и осмотр ничего не нашёл — предлагаем «не подтвердилось», а не заявку
+  const a = currentAssessmentHint();
+  const noFault = !issues.length && a && a.needs_inspection;
+  $("#g-ticket").textContent = noFault ? "↩ Не подтвердилось — машина в рейс" : "📝 Заявка с результатами осмотра";
+  guide.noFault = noFault;
+  speakThen(summary + (issues.length ? " Скажите «заявка», чтобы оформить её с результатами осмотра." : ""), issues.length ? listen : null);
+}
+function closeGuide() {
+  stopListening();
+  try { speechSynthesis.cancel(); } catch { /* нет синтеза */ }
+  guide.active = false;
+  $("#guide").hidden = true;
+  $("#g-final").hidden = true;
+  $("#g-steps").hidden = false;
+}
+async function guideTicket() {
+  const note = "Результаты осмотра механика (пошагово): " + guide.summary;
+  const a = currentAssessmentHint();
+  if (guide.noFault) {
+    try {
+      await api("/api/inspection", { method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ chat_id: state.chatId, vehicle_id: a.vehicle_id, session_id: a.session_id, result: "not_confirmed", note }) });
+      onInspection("not_confirmed", null, null);
+    } catch { /* не сохранилось — механик отметит кнопкой в карточке */ }
+    closeGuide();
+    return;
+  }
+  if (a && a.needs_inspection && guide.issues.length) {
+    try {
+      await api("/api/inspection", { method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ chat_id: state.chatId, vehicle_id: a.vehicle_id, session_id: a.session_id, result: "confirmed", note }) });
+      onInspection("confirmed", null, null);
+    } catch { /* отметка не прошла — заявку проверит агент */ }
+  }
+  closeGuide();
+  send(`Создать заявку на дефектовку. ${note}`);
+}
+function currentAssessmentHint() { return state.lastAssessment || null; }
+function guideHearAnswer(text) {
+  if (!guide.waitingAnswer) return;
+  guide.waitingAnswer = false;
+  $("#g-answer").hidden = false;
+  $("#g-answer").innerHTML = md(text);
+  bindRefs($("#g-answer"));
+  speakThen(text.split("\n").slice(0, 6).join(". "), listen);
+}
+function handleGuideSpeech(t) {
+  const s = t.toLowerCase().trim();
+  if (!s) return listen();
+  if (/^(стоп|выход|хватит|закончить|выйти)/.test(s)) return closeGuide();
+  if ($("#g-final").hidden === false) {
+    if (/заявк/.test(s)) return guideTicket();
+    return closeGuide();
+  }
+  if (/^(дальше|готово|сделано|следующ|норма|в норме|да\b|ок|окей)/.test(s)) return mark("done");
+  if (/^(назад|предыдущ)/.test(s)) { guide.i = Math.max(0, guide.i - 1); return showStep(); }
+  if (/^(повтор|ещё раз|еще раз|не понял)/.test(s)) return showStep();
+  if (/^(пропусти|пропуст)/.test(s)) return mark("skip");
+  if (/(проблем|не в норме|отклонени|плохо|неисправ|износ|течь|больше нормы|меньше нормы)/.test(s)) return mark("issue", t.trim());
+  if (s.length < 6 || state.busy) return listen();  // обрывок фразы или агент ещё отвечает
+  // всё остальное — вопрос агенту по этому шагу («какой ключ нужен?»)
+  guide.waitingAnswer = true;
+  $("#g-answer").hidden = false;
+  $("#g-answer").innerHTML = `<span class="spinner"></span> ${esc(t)}`;
+  send(`${t} (шаг: ${guide.steps[guide.i].replace(/\[\[[^\]]+\]\]/g, "")})`);
+}
+function listen() {
+  if (!guide.active || !SR || guide.listening) return;
+  const rec = new SR();
+  rec.lang = SR_LANG[state.style.lang] || "ru-RU";
+  rec.interimResults = false;
+  rec.maxAlternatives = 1;
+  let heard = false;
+  rec.onresult = (e) => {
+    heard = true;
+    const t = e.results[0][0].transcript;
+    $("#g-heard").textContent = `🎤 «${t}»`;
+    guide.listening = false;
+    guide.retries = 0;
+    handleGuideSpeech(t);
+  };
+  rec.onend = () => {
+    if (!guide.listening) return;
+    guide.listening = false;
+    $("#g-mic").classList.remove("rec");
+    // тишина — слушаем снова (механик может быть занят), но не бесконечно
+    if (!heard && guide.active && (guide.retries = (guide.retries || 0) + 1) <= 15) setTimeout(listen, 300);
+  };
+  rec.onerror = () => { guide.listening = false; $("#g-mic").classList.remove("rec"); };
+  guide.rec = rec;
+  guide.listening = true;
+  $("#g-mic").classList.add("rec");
+  try { rec.start(); } catch { guide.listening = false; }
+}
+function stopListening() {
+  if (guide.rec) { try { guide.rec.abort(); } catch { /* уже остановлен */ } }
+  guide.listening = false;
+  const mic = $("#g-mic");
+  if (mic) mic.classList.remove("rec");
+}
+$("#g-next").addEventListener("click", () => mark("done"));
+$("#g-issue").addEventListener("click", () => { const note = prompt("Что нашли? (например: зазор 0,5 мм на 3-м цилиндре)") || ""; mark("issue", note); });
+$("#g-back").addEventListener("click", () => { guide.i = Math.max(0, guide.i - 1); showStep(); });
+$("#g-repeat").addEventListener("click", showStep);
+$("#g-mic").addEventListener("click", () => { if (guide.listening) stopListening(); else listen(); });
+$("#g-close").addEventListener("click", closeGuide);
+$("#g-ticket").addEventListener("click", guideTicket);
+$("#g-done").addEventListener("click", closeGuide);
 
 // ---------------------------------------------------------------- аудит документации заказчика
 const COV = { covered: ["✅", "есть процедуры"], general: ["🟡", "только общие сведения"], absent: ["⛔", "узла нет у двигателя"], unknown: ["·", "не определено"] };
