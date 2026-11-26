@@ -628,7 +628,7 @@ def _collect(rec: dict, ev: dict) -> None:
                          "spare_parts": p["spare_parts"], "references": p["references"]}
     elif t == "inspection":
         rec["detail"] = {"inspection": ev.get("result")}
-    elif t == "error":
+    elif t in ("error", "llm_failed"):
         rec["status"] = "llm_error"
 
 
@@ -699,11 +699,10 @@ def _run_turn(chat, user_text, forced_tool, note) -> Iterator[dict]:
                     final = ev
         except Exception as e:
             log.exception("LLM")
-            yield {"type": "error", "message": f"Модель недоступна: {e}"}
-            fallback = _fallback_text(chat)
-            if fallback:
-                yield {"type": "message_done", "text": fallback, "verification": None, "sources": [],
-                       "suggestions": suggestions(chat)}
+            yield {"type": "llm_failed", "message": str(e)[:200]}
+            if text_parts:
+                yield {"type": "delta_reset"}
+            yield _offline_answer(chat, user_text if not forced_tool else None)
             return
         yield {"type": "llm_usage", "usage": final.get("usage") or {}, "model": final.get("model"),
                "channel": final.get("channel"), "latency": final.get("latency")}
@@ -803,6 +802,58 @@ def _fallback_text(chat: ChatSession) -> str | None:
     if not a:
         return None
     return "Модель сейчас недоступна, показываю вердикт системы:\n" + "\n".join(f"- {x}" for x in a.actions)
+
+
+def _best_sentences(text: str, question: str, limit: int = 380) -> str:
+    """Самые близкие к вопросу предложения фрагмента страницы — дословно, без пересказа."""
+    from app.kb.textutil import tokenize
+
+    q = set(tokenize(question))
+    # абзацы страницы (строки текстового слоя склеиваем), затем — связный отрывок вокруг самого близкого места:
+    # разрозненные предложения из разных пунктов могли бы смешать нормативы разных деталей
+    flat = re.sub(r"(\w)-\n(\w)", r"\1\2", text or "")
+    flat = re.sub(r"[ \t]+", " ", re.sub(r"\n(?!\s*(\d+(\.\d+)*\s|[-–•]|\|))", " ", flat))
+    parts = [s.strip() for s in re.split(r"(?<=[.;!?])\s+|\n+", flat) if len(s.strip()) > 15]
+    if not parts:
+        return (text or "").strip()[:limit]
+    best = max(range(len(parts)), key=lambda i: (len(q & set(tokenize(parts[i]))), -i))
+    out = parts[best]
+    if len(out) < limit and best + 1 < len(parts):
+        out += " " + parts[best + 1]
+    return out[:limit + 160]
+
+
+def _offline_answer(chat: ChatSession, question: str | None) -> dict:
+    """Модель недоступна: агент не молчит. На вопрос — дословные выдержки со страниц руководства этого двигателя
+    со ссылками (ничего не придумано: только текст страниц); на кнопку диагностики — вердикт и шаги, рассчитанные кодом.
+    """
+    if not question or question.startswith("Получить результат диагностики"):
+        text = ("⚠️ Модель сейчас недоступна — объяснение по руководству не сформировано. Вердикт, приоритет и шаги "
+                "рассчитаны кодом и показаны в карточке выше. Задайте вопрос — покажу страницы руководства по нему.")
+        chat.messages.append({"role": "assistant", "content": text})
+        return {"type": "message_done", "text": text, "verification": None, "sources": [],
+                "suggestions": suggestions(chat)}
+    hits = get_retriever().search(question, chat.engine, k=3)
+    lines = ["⚠️ Модель сейчас недоступна — ответ собран без неё: выдержки из руководства на "
+             f"{chat.engine} по вашему вопросу (дословно, со страницами)."]
+    for i, h in enumerate(hits, 1):
+        _mark_seen(chat, h.doc, h.page, h.section)
+        sec = f"«{h.section}»: " if h.section else ""
+        lines.append(f"{i}. {sec}{_best_sentences(h.snippet, question)} [[{h.doc}:{h.page}]]")
+        fig = figure_text(h.doc, h.page)
+        if fig and re.search(r"порядк|последовательн|схем", question, re.I):
+            lines.append(fig + f" [[{h.doc}:{h.page}]]")
+    if not hits:
+        lines.append(f"В руководствах на {chat.engine} по этому вопросу ничего не найдено.")
+    chat.turn_conflicts.update({c.id: c for c in conflicts_for(chat.engine, (), question)})
+    for c in chat.turn_conflicts.values():
+        for s in c.statements:
+            _mark_seen(chat, s.doc, s.page)
+    lines.append("Откройте страницу по ссылке — значение подсвечено. Когда модель снова доступна, задайте вопрос ещё "
+                 "раз — агент ответит своими словами.")
+    text = "\n".join(lines)
+    chat.messages.append({"role": "assistant", "content": text})
+    return _final_event(chat, text)
 
 
 def ticket_sent_note(chat: ChatSession, draft: dict) -> None:

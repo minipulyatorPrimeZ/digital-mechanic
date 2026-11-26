@@ -7,10 +7,12 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
+import os
 import time
 from pathlib import Path
 from typing import Any, Iterator
 
+import httpx
 from openai import OpenAI
 
 from app.config import LLMChannel, ROOT, settings
@@ -98,60 +100,91 @@ def complete(messages: list[dict], *, model: str | None = None, tools: list | No
     raise RuntimeError(f"LLM недоступна: {last_err}")
 
 
+STREAM_ATTEMPTS = int(os.getenv("LLM_STREAM_ATTEMPTS", "2"))
+STREAM_READ_TIMEOUT = float(os.getenv("LLM_STREAM_READ_TIMEOUT", "35"))
+
+
+def _retryable(e: Exception) -> bool:
+    """Повторять имеет смысл сеть, тайм-ауты, 5xx и лимиты; ошибку ключа или запроса — нет."""
+    import openai
+
+    if isinstance(e, openai.APIStatusError):
+        return e.status_code >= 500 or e.status_code in (408, 409, 429)
+    return True
+
+
 def stream(messages: list[dict], *, tools: list | None = None, model: str | None = None,
            **kw: Any) -> Iterator[dict]:
     """Стрим ответа: события {"type": "delta", "text"} и в конце {"type": "done", "content", "tool_calls"}.
 
-    При ошибке до первого токена переключается на резервный канал.
+    Провайдер завис (нет данных STREAM_READ_TIMEOUT секунд) или упал до первого токена — повтор, затем резервный
+    канал. Если не помогло ничего — исключение: агент ответит без модели (найденные страницы руководства).
     """
     last_err: Exception | None = None
     for ch in channels():
         m = model or ch.model
-        started = False
-        try:
-            args = {"model": m, "messages": messages, "stream": True, **_extra(ch, kw, m)}
-            if tools:
-                args["tools"] = tools
-            t0 = time.time()
-            try:  # расход токенов в стриме — для журнала и расчёта стоимости
-                resp = _client(ch).chat.completions.create(**args, stream_options={"include_usage": True})
+        for attempt in range(STREAM_ATTEMPTS):
+            try:
+                yield from _stream_once(ch, m, messages, tools, kw)
+                return
             except Exception as e:
-                if "stream_options" not in str(e):
+                last_err = e
+                log.warning("LLM stream %s/%s попытка %d: %s", ch.name, m, attempt + 1, e)
+                if getattr(e, "_started", False):  # часть ответа уже показана механику
                     raise
-                resp = _client(ch).chat.completions.create(**args)
-            content, calls = [], {}
-            finish, usage = None, {}
-            for chunk in resp:
-                if getattr(chunk, "usage", None):
-                    usage = chunk.usage.model_dump()
-                if not chunk.choices:
-                    continue
-                choice = chunk.choices[0]
-                d = choice.delta
-                if d.content:
-                    started = True
-                    content.append(d.content)
-                    yield {"type": "delta", "text": d.content}
-                for tc in d.tool_calls or []:
-                    started = True
-                    slot = calls.setdefault(tc.index, {"id": "", "name": "", "arguments": ""})
-                    if tc.id:
-                        slot["id"] = tc.id
-                    if tc.function and tc.function.name:
-                        slot["name"] += tc.function.name
-                    if tc.function and tc.function.arguments:
-                        slot["arguments"] += tc.function.arguments
-                finish = choice.finish_reason or finish
-            yield {"type": "done", "content": "".join(content),
-                   "tool_calls": [calls[i] for i in sorted(calls)], "finish_reason": finish,
-                   "channel": ch.name, "model": m, "latency": round(time.time() - t0, 2), "usage": usage}
-            return
-        except Exception as e:
-            last_err = e
-            log.warning("LLM stream %s/%s: %s", ch.name, m, e)
-            if started:
-                raise
+                if not _retryable(e):
+                    break
+                if attempt + 1 < STREAM_ATTEMPTS:
+                    time.sleep(1.0)
     raise RuntimeError(f"LLM недоступна: {last_err}")
+
+
+def _stream_once(ch: LLMChannel, m: str, messages: list[dict], tools: list | None, kw: dict) -> Iterator[dict]:
+    started = False
+    try:
+        args = {"model": m, "messages": messages, "stream": True, **_extra(ch, kw, m),
+                "timeout": httpx.Timeout(connect=10.0, read=STREAM_READ_TIMEOUT, write=30.0, pool=10.0)}
+        if tools:
+            args["tools"] = tools
+        t0 = time.time()
+        try:  # расход токенов в стриме — для журнала и расчёта стоимости
+            resp = _client(ch).chat.completions.create(**args, stream_options={"include_usage": True})
+        except Exception as e:
+            if "stream_options" not in str(e):
+                raise
+            resp = _client(ch).chat.completions.create(**args)
+        content, calls = [], {}
+        finish, usage = None, {}
+        for chunk in resp:
+            if getattr(chunk, "usage", None):
+                usage = chunk.usage.model_dump()
+            if not chunk.choices:
+                continue
+            choice = chunk.choices[0]
+            d = choice.delta
+            if d.content:
+                started = True  # текст уже ушёл в интерфейс — после этого повторять запрос нельзя
+                content.append(d.content)
+                yield {"type": "delta", "text": d.content}
+            for tc in d.tool_calls or []:
+                slot = calls.setdefault(tc.index, {"id": "", "name": "", "arguments": ""})
+                if tc.id:
+                    slot["id"] = tc.id
+                if tc.function and tc.function.name:
+                    slot["name"] += tc.function.name
+                if tc.function and tc.function.arguments:
+                    slot["arguments"] += tc.function.arguments
+            finish = choice.finish_reason or finish
+        yield {"type": "done", "content": "".join(content),
+               "tool_calls": [calls[i] for i in sorted(calls)], "finish_reason": finish,
+               "channel": ch.name, "model": m, "latency": round(time.time() - t0, 2), "usage": usage}
+    except Exception as e:
+        if started:
+            try:
+                e._started = True
+            except Exception:
+                pass
+        raise
 
 
 def image_part(png_bytes: bytes) -> dict:

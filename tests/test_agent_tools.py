@@ -141,3 +141,19 @@ def test_ticket_button_builds_draft_from_card(monkeypatch):
     draft = next(e["draft"] for e in events if e["type"] == "ticket_draft")
     assert draft["payload"]["urgency"] == "high" and all("[[" not in o for o in draft["payload"]["operations"])
     assert agent.ticket_args_from_card(_chat("K354KC98", "S-0087")) is None  # узла нет — заявки по кнопке нет
+
+
+def test_llm_down_answers_from_manual_pages(monkeypatch):
+    # модель недоступна: агент не молчит — дословные выдержки со страниц руководства этого двигателя со ссылками
+    def broken(*a, **k):
+        raise RuntimeError("LLM недоступна: timeout")
+        yield  # noqa — генератор
+
+    monkeypatch.setattr(agent.llm, "stream", broken)
+    monkeypatch.setattr(agent.audit, "log", lambda rec: None)
+    chat = _chat("B418HK98", "S-0009")
+    events = list(agent.run_turn(chat, user_text="Какой момент затяжки болтов крышек коренных подшипников?"))
+    done = next(e for e in events if e["type"] == "message_done")
+    assert "Модель сейчас недоступна" in done["text"] and "[[yamz236_" in done["text"]
+    assert done["verification"]["refs_ok"] == done["verification"]["refs_total"] > 0
+    assert any(e["type"] == "llm_failed" for e in events)
