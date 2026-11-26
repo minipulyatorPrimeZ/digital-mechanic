@@ -98,12 +98,19 @@ def fleet():
                      "code": a["code"], "fault": a["title"], "score": a["score"], "confidence": a["confidence"],
                      "category": a["fleet_category"], "reason": a["fleet_reason"], "urgency": a["urgency"],
                      "reliability": a["reliability"], "needs_inspection": a["needs_inspection"],
+                     "applicability": (a.get("applicability") or {}).get("status"),
                      "trend": a["trend"]["text"], "ticket": a["ticket"],
                      "spark": [p["score"] for p in a["trend"]["points"]],
-                     "_sort": (order, urg, -(a["score"] or 0))})
+                     # внутри карантина первыми — критичные узлы (смазка, перегрев, тормоза, цепь ГРМ)
+                     "_sort": (order, 0 if "критичный узел" in (a["fleet_reason"] or "") else 1, urg,
+                               -(a["score"] or 0))})
     rows.sort(key=lambda r: r.pop("_sort"))
     counts = {c: sum(r["category"] == c for r in rows) for c in ("ok", "attention", "quarantine")}
-    return {"counts": counts, "total": len(rows), "rows": rows, "tickets": len(tickets.all_sent())}
+    sent = len(tickets.all_sent())
+    from app.fleetsummary import briefing, recurring
+
+    return {"counts": counts, "total": len(rows), "rows": rows, "tickets": sent,
+            "briefing": briefing(rows, sent), "recurring": recurring(load_fleet())}
 
 
 @app.get("/api/find_vehicle")

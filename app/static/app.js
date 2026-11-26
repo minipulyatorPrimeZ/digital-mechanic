@@ -659,6 +659,7 @@ async function loadFleet() {
     fleetFilter = fleetFilter === b.dataset.k ? "all" : b.dataset.k;
     loadFleet();
   }));
+  renderBriefing(f);
   const rows = f.rows.filter((r) => fleetFilter === "all" || r.category === fleetFilter);
   $("#fleet-list").innerHTML = rows.map((r) => `
     <button class="f-row" data-id="${esc(r.vehicle_id)}" data-s="${esc(r.session_id)}">
@@ -677,6 +678,18 @@ async function loadFleet() {
     await selectVehicle(b.dataset.id, b.dataset.s);
     $("#history-panel").hidden = false;
   }));
+}
+
+// утренняя сводка главного механика (текстом и голосом) и неисправности, которые повторяются в парке
+const plural = (n, one, few, many) => { const a = n % 10, b = n % 100; return `${n} ${a === 1 && b !== 11 ? one : a >= 2 && a <= 4 && (b < 12 || b > 14) ? few : many}`; };
+function renderBriefing(f) {
+  if (!f.briefing) { $("#brief").innerHTML = ""; return; }
+  const rec = (f.recurring || []).map((r) => `<li><b>${esc(r.engine)}</b> · ${esc(r.code)} ${esc(r.title)} — ${plural(r.vehicles, "машина", "машины", "машин")}, ${plural(r.checks, "проверка", "проверки", "проверок")}</li>`).join("");
+  $("#brief").innerHTML = `<div class="b-head"><b>🗣 Утренняя сводка</b><button class="ghost small" id="brief-say" title="Озвучить сводку">🔊 Озвучить</button></div>
+    <p>${esc(f.briefing)}</p>${rec ? `<details class="b-rec"><summary>Повторяются в парке: одна модель двигателя — один тип отклонения</summary><ul>${rec}</ul>
+    <div class="muted">Повод проверить партию запчастей, масло или режим работы, а не только чинить машины по одной.</div></details>` : ""}`;
+  $("#brief-say").addEventListener("click", () => speak(f.briefing));
+  if (!("speechSynthesis" in window)) $("#brief-say").hidden = true;
 }
 
 async function loadQuality() {
