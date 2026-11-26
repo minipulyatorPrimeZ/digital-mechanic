@@ -220,6 +220,8 @@ function requestTicket(note = "") {
   addEl(esc("Создать заявку на дефектовку" + (note ? ` · ${note}` : "")), "msg user");
   postChat({ action: "ticket", session_id: state.sessionId, note });
 }
+// на узком экране телефона длинная подсказка не помещается рядом с кнопками 📷 🎤 ➤
+if (matchMedia("(max-width: 440px)").matches) $("#chat-input").placeholder = "Вопрос по машине…";
 $("#chat-form").addEventListener("submit", (e) => { e.preventDefault(); send($("#chat-input").value); });
 $("#chat-input").addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); send($("#chat-input").value); } });
 $("#chat-input").addEventListener("input", (e) => { e.target.style.height = "auto"; e.target.style.height = Math.min(140, e.target.scrollHeight) + "px"; });
