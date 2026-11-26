@@ -315,6 +315,29 @@ def tool_history(chat: ChatSession) -> tuple[str, list[dict]]:
     return "\n".join(lines), [{"type": "step", "tool": "get_vehicle_history", "label": "История проверок и заявок"}]
 
 
+PART_NO = re.compile(r"\b\d{3,5}[.-]\d{6,7}(?:-[0-9А-ЯA-Z]{1,3}\d?)?\b")
+
+
+def _norm_part(s: str) -> str:
+    return re.sub(r"[\s.\-–]", "", s.upper().replace("Ё", "Е"))
+
+
+def check_part_numbers(parts: list[str], pages: set) -> tuple[list[str], dict]:
+    """Артикул детали в заявке должен быть на странице руководства, найденной в этом диалоге."""
+    texts = [_norm_part(p.text) for d, pg in pages if (p := get_page(d, pg))]
+    found, removed, out = 0, [], []
+    for item in parts:
+        clean = item
+        for num in PART_NO.findall(item):
+            if any(_norm_part(num) in t for t in texts):
+                found += 1
+            else:
+                removed.append(num)
+                clean = re.sub(r"\s*[(,;]?\s*(арт\.?|артикул|обозначение|№)?\s*" + re.escape(num) + r"\s*\)?", "", clean)
+        out.append(clean.strip(" ;,") or item)
+    return out, {"found": found, "removed": removed}
+
+
 def tool_create_ticket(chat: ChatSession, conclusion: str, operations: list, spare_parts: list,
                        references: list, repeat: bool = False) -> tuple[str, list[dict]]:
     a = chat.current_assessment()
@@ -328,6 +351,10 @@ def tool_create_ticket(chat: ChatSession, conclusion: str, operations: list, spa
             refs.append({"manual": d, "page": p})
     ops = [REF_RE.sub("", str(o)).strip(" ;,") for o in operations or []]
     spare_parts = [REF_RE.sub("", str(s)).strip(" ;,") for s in spare_parts or []]
+    # артикулы (обозначения деталей) — только те, что есть на страницах руководства; выдуманный номер убираем
+    pages_for_parts = set(chat.seen) | {(tickets.doc_by_manual_name(str(r["manual"] or "")) or "", int(r["page"] or 0))
+                                        for r in refs if str(r.get("page") or "").isdigit()}
+    spare_parts, parts_check = check_part_numbers(spare_parts, pages_for_parts)
     if a is not None and not repeat:
         existing = tickets.tickets_for(chat.vehicle.vehicle_id, a.session_id)
         if existing:
@@ -342,6 +369,7 @@ def tool_create_ticket(chat: ChatSession, conclusion: str, operations: list, spa
                 "либо объясни механику, почему заявку оформить нельзя."), [
             {"type": "step", "tool": "create_ticket", "label": "Проверка заявки: есть замечания",
              "errors": errors}]
+    draft["parts_check"] = parts_check
     chat.drafts[draft["draft_id"]] = draft
     for r in draft["ref_docs"]:
         _mark_seen(chat, r["doc"], r["page"])

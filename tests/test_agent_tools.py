@@ -101,3 +101,11 @@ def test_ticket_only_after_inspection_for_low_confidence(monkeypatch):
                                             [], [])
     draft = next(e["draft"] for e in events if e["type"] == "ticket_draft")
     assert draft["inspection"]["result"] == "confirmed"
+
+
+def test_part_numbers_only_from_manual_pages():
+    parts = ["Масляный насос 236-1307010-А3", "Прокладка 236-9999999-Б (выдуманный номер)"]
+    out, check = agent.check_part_numbers(parts, {("yamz236_re", 164)})
+    assert out[0] == "Масляный насос 236-1307010-А3"
+    assert "236-9999999" not in out[1] and out[1].startswith("Прокладка")
+    assert check == {"found": 1, "removed": ["236-9999999-Б"]}

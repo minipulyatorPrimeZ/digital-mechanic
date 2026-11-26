@@ -443,7 +443,7 @@ function renderTicket(d) {
       <dt>Диагноз</dt><dd>${esc(p.conclusion)}</dd>
       <dt>Приоритет</dt><dd><span class="badge u-${p.urgency}">${URG_RU[p.urgency]}</span>${d.inspection?.result === "confirmed" ? ' <span class="badge">подтверждено осмотром</span>' : ""}</dd>
       <dt>Работы</dt><dd><ul>${p.operations.map((o) => `<li>${esc(o)}</li>`).join("")}</ul></dd>
-      <dt>Запчасти</dt><dd>${p.spare_parts.length ? `<ul>${p.spare_parts.map((o) => `<li>${esc(o)}</li>`).join("")}</ul>` : "—"}</dd>
+      <dt>Запчасти</dt><dd>${p.spare_parts.length ? `<ul>${p.spare_parts.map((o) => `<li>${esc(o)}</li>`).join("")}</ul>` : "—"}${partsNote(d.parts_check)}</dd>
       <dt>Источники</dt><dd>${refs}</dd>
     </dl>
     <details class="v-why"><summary>JSON для ТОиР</summary><pre style="white-space:pre-wrap;font-size:.78rem">${esc(JSON.stringify(p, null, 2))}</pre></details>
@@ -478,6 +478,14 @@ function renderTicket(d) {
     }
   });
   scrollDown();
+}
+
+function partsNote(c) {
+  if (!c || (!c.found && !(c.removed || []).length)) return "";
+  const parts = [];
+  if (c.found) parts.push(`артикулы сверены со страницами руководства: ${c.found}`);
+  if ((c.removed || []).length) parts.push(`убраны артикулы, которых нет на страницах: ${c.removed.join(", ")}`);
+  return `<div class="verify${(c.removed || []).length ? " warn" : ""}">🛡 ${esc(parts.join("; "))}</div>`;
 }
 
 // ---------------------------------------------------------------- ссылки на страницы
