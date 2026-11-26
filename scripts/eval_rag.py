@@ -128,6 +128,7 @@ def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--retrieval", action="store_true")
     ap.add_argument("--agent", nargs="?", const=0, type=int)
+    ap.add_argument("--out", default="", help="свой файл отчёта (summary.json тогда не обновляется)")
     args = ap.parse_args()
     qs = json.loads(QFILE.read_text(encoding="utf-8"))
     out = ["# Оценка RAG", "", f"Вопросов: {len(qs)}. Режим поиска: {get_retriever().mode}.", ""]
@@ -144,9 +145,12 @@ def main() -> None:
         print("agent:", st)
         out += ["## Ответы агента", "", f"`{json.dumps(st, ensure_ascii=False)}`", "",
                 "| Двигатель | Вопрос | Результат | Ссылки | Время |", "|---|---|---|---|---|", *rows, ""]
-    p = ROOT / "reports" / "rag_eval.md"
+    p = Path(args.out) if args.out else ROOT / "reports" / "rag_eval.md"
     p.parent.mkdir(exist_ok=True)
     p.write_text("\n".join(out), encoding="utf-8")
+    if args.out:  # отдельный прогон (другой режим поиска) — основные отчёты не трогаем
+        print("отчёт:", p)
+        return
     sp = ROOT / "reports" / "summary.json"
     summary = json.loads(sp.read_text(encoding="utf-8")) if sp.exists() else {}
     if args.retrieval:

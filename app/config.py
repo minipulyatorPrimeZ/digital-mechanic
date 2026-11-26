@@ -60,7 +60,8 @@ class Settings:
     kb_dir: Path = _path(os.getenv("KB_DIR", ""), "kb")
     var_dir: Path = _path(os.getenv("VAR_DIR", ""), "var")
 
-    retrieval_mode: str = os.getenv("RETRIEVAL_MODE", "hybrid")
+    # auto: есть GPU — гибридный поиск с реранкером (0,8 с); нет — BM25 (мгновенно; реранкер на CPU — ~36 с на запрос)
+    retrieval_mode: str = os.getenv("RETRIEVAL_MODE", "auto")
     emb_device: str = os.getenv("EMB_DEVICE", "auto")
     emb_model: str = os.getenv("EMB_MODEL", "BAAI/bge-m3")
     rerank_model: str = os.getenv("RERANK_MODEL", "BAAI/bge-reranker-v2-m3")

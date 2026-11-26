@@ -77,6 +77,18 @@ class Retriever:
         self.u_is_chunk = np.array([u["type"] == "chunk" for u in self.units])
         self.bm25 = BM25([tokenize(u["search"]) for u in self.units])
         self.mode = settings.retrieval_mode
+        self.mode_note = ""
+        if self.mode == "auto":
+            # реранкер на CPU слишком медленный для диалога (измерено ~36 с на запрос) — без GPU работает BM25:
+            # верная страница в топ-5 у 34 из 35 контрольных вопросов (с GPU — 35 из 35)
+            try:
+                import torch
+
+                gpu = torch.cuda.is_available() and settings.emb_device != "cpu"
+            except Exception:
+                gpu = False
+            self.mode = "hybrid" if gpu else "bm25"
+            self.mode_note = "GPU найден — гибридный поиск" if gpu else "GPU не найден — быстрый поиск BM25"
         self.emb = None
         self._embedder = None
         self._reranker = None
@@ -92,7 +104,7 @@ class Retriever:
                 self.mode = "bm25"
         else:
             self.mode = "bm25"
-        log.info("Поиск: %d единиц, режим %s", len(self.units), self.mode)
+        log.info("Поиск: %d единиц, режим %s %s", len(self.units), self.mode, self.mode_note)
 
     # --- модели (ленивая загрузка) ---
     @staticmethod

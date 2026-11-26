@@ -27,5 +27,50 @@
   "injections": 3,
   "absent": 7,
   "tickets_schema_ok": 62
+ },
+ "cost": {
+  "price_in_per_1m": 0.3,
+  "price_out_per_1m": 1.2,
+  "usd_rub": 100.0,
+  "by_turn": {
+   "ticket": {
+    "turns": 10,
+    "llm_calls": 1.0,
+    "prompt": 4775,
+    "completion": 537,
+    "latency_s": 6.0,
+    "cost_usd": 0.00208
+   },
+   "question": {
+    "turns": 20,
+    "llm_calls": 1.0,
+    "prompt": 7800,
+    "completion": 298,
+    "latency_s": 4.9,
+    "cost_usd": 0.0027
+   },
+   "diagnose": {
+    "turns": 10,
+    "llm_calls": 1.1,
+    "prompt": 7509,
+    "completion": 1088,
+    "latency_s": 12.3,
+    "cost_usd": 0.00356
+   }
+  },
+  "cycle": {
+   "cycles": 10,
+   "prompt": 27884,
+   "completion": 2220,
+   "cost_usd": 0.01103,
+   "cost_usd_offpeak": 0.00551,
+   "cost_rub": 1.1
+  },
+  "search": {
+   "device": "cuda",
+   "mode": "hybrid",
+   "avg_s": 0.78,
+   "max_s": 0.86
+  }
  }
 }
