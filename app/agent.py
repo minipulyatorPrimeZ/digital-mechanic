@@ -665,6 +665,14 @@ def _run_turn(chat, user_text, forced_tool, note) -> Iterator[dict]:
         yield {"type": "llm_usage", "usage": final.get("usage") or {}, "model": final.get("model"),
                "channel": final.get("channel"), "latency": final.get("latency")}
         calls = final.get("tool_calls") or []
+        if not calls and not force_answer and rounds == 0 and not forced_tool and user_text:
+            draft_text = _clean_model_text(final.get("content") or "".join(text_parts))
+            if _needs_grounding(chat, user_text, draft_text):
+                # «В руководстве этого нет» без поиска — запрещено: ищем сами и даём модели ответить по найденному
+                calls = [{"id": "call_" + uuid.uuid4().hex[:10], "name": "search_manual",
+                          "arguments": json.dumps({"query": user_text[:300]}, ensure_ascii=False)}]
+                final = {**final, "content": ""}
+                text_parts = text_parts if text_parts else ["."]  # чтобы интерфейс сбросил показанный черновик
         if not calls or force_answer:
             text = _clean_model_text(final.get("content") or "".join(text_parts))
             if not text:
@@ -696,6 +704,23 @@ def _run_turn(chat, user_text, forced_tool, note) -> Iterator[dict]:
             yield {"type": "message_done", "text": text, "verification": None, "sources": [],
                    "suggestions": []}
             return
+
+
+_REFUSAL = re.compile(r"этого нет|нет в руководств|не описан|не найден|не привод|не содерж|не указан|данных нет|"
+                      r"нет данных|не могу подсказать|не могу ответить|в руководствах[^.]{0,60}\bнет\b", re.I)
+_META = re.compile(r"^\s*(спасибо|привет|здравствуй|ок|окей|понял|ясно|хорошо|пока)\b", re.I)
+
+
+def _needs_grounding(chat: ChatSession, question: str, answer: str) -> bool:
+    """Модель ответила без единого поиска: если это отказ («в руководстве нет») или в диалоге ещё не открыто ни одной
+    страницы, ответ не опирается на руководство — сначала поиск."""
+    from app.verify import parse_refs
+
+    if len(question.strip()) < 8 or _META.match(question) or question.startswith("[Система]"):
+        return False
+    if parse_refs(answer):
+        return False
+    return bool(_REFUSAL.search(answer)) or not chat.seen
 
 
 def _style_reminder(chat: ChatSession) -> str:

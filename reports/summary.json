@@ -127,5 +127,22 @@
    ],
    "total_usd": 8.11
   }
+ },
+ "stress": {
+  "questions": 232,
+  "mode": "hybrid",
+  "retrieval": {
+   "n": 232,
+   "hit1": 182,
+   "hit3": 210,
+   "hit5": 220,
+   "hit8": 225
+  },
+  "agent": {
+   "n": 60,
+   "value_ok": 51,
+   "page_ok": 54,
+   "avg_latency_s": 11.5
+  }
  }
 }
