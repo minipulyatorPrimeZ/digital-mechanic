@@ -33,9 +33,18 @@ REFUSAL_RE = re.compile(r"(нет|не найден|отсутству|не оп
                         r"|другого двигател|не относится)", re.I)
 
 
+CONFLICT_RE = re.compile(r"противореч|расхо[дж]|разноглас|не совпада|различа", re.I)
+
+
+def _pg(g: str) -> tuple[str, int]:
+    return g.split(":")[0], int(g.split(":")[1])
+
+
 def gold_pages(q: dict) -> set[tuple[str, int]]:
+    if q.get("sides"):  # противоречие: эталон — страницы обеих сторон
+        return {_pg(g) for side in q["sides"] for g in side}
     if q.get("gold"):
-        return {(g.split(":")[0], int(g.split(":")[1])) for g in q["gold"]}
+        return {_pg(g) for g in q["gold"]}
     if not q.get("answer_re"):
         return set()
     rx = re.compile(q["answer_re"], re.I)
@@ -74,7 +83,7 @@ def eval_retrieval(qs: list[dict]) -> tuple[list[str], dict]:
     return rows, stats
 
 
-def eval_agent(qs: list[dict], limit: int | None) -> tuple[list[str], dict]:
+def eval_agent(qs: list[dict], limit: int | None, answers_path=None) -> tuple[list[str], dict]:
     from app import agent
     from app.verify import parse_refs
 
@@ -85,6 +94,7 @@ def eval_agent(qs: list[dict], limit: int | None) -> tuple[list[str], dict]:
     for v in load_fleet().values():
         vehicles.setdefault(v.engine_model, v.vehicle_id)
     rows, ok_val, ok_ref, ok_ref_any, ok_refuse, n_norm, n_ref, lat = [], 0, 0, 0, 0, 0, 0, []
+    n_conf, ok_conf = 0, 0
     answers = []
     for i, q in enumerate(qs[:limit] if limit else qs):
         chat = agent.get_chat(f"eval{i}-{int(time.time())}", vehicles[q["engine"]])
@@ -104,6 +114,16 @@ def eval_agent(qs: list[dict], limit: int | None) -> tuple[list[str], dict]:
             ok_refuse += good
             rows.append(f"| {q['engine']} | {q['q']} | отказ: {'да' if good else 'НЕТ'} | {len(refs)} ссылок | {lat[-1]:.0f} с |")
             continue
+        if q.get("kind") == "conflict":  # обе стороны со ссылками и прямо названо противоречие
+            n_conf += 1
+            sides = [any(_pg(g) in refs for g in side) for side in q["sides"]]
+            named = bool(CONFLICT_RE.search(text))
+            good = all(sides) and named
+            ok_conf += good
+            rows.append(f"| {q['engine']} | {q['q']} | противоречие: {'да' if good else 'НЕТ'} "
+                        f"(стороны {sum(sides)}/{len(sides)}, названо: {'да' if named else 'нет'}) | "
+                        f"{', '.join(f'{d}:{p}' for d, p in sorted(refs))} | {lat[-1]:.0f} с |")
+            continue
         n_norm += 1
         flat = text.replace("\n", " ")
         val = bool(q.get("answer_re") and re.search(q["answer_re"], flat, re.I))
@@ -118,8 +138,9 @@ def eval_agent(qs: list[dict], limit: int | None) -> tuple[list[str], dict]:
                     f"{', '.join(f'{d}:{p}' for d, p in sorted(refs))} | {lat[-1]:.0f} с |"
                     + (f" проверка: {'ок' if ver and ver.get('ok') else 'замечания'}" if ver else ""))
     stats = {"norm_value_ok": f"{ok_val}/{n_norm}", "norm_gold_page_cited": f"{ok_ref}/{n_norm}",
-             "refusals_ok": f"{ok_refuse}/{n_ref}", "avg_latency_s": round(sum(lat) / max(1, len(lat)), 1)}
-    (ROOT / "reports" / "rag_answers.md").write_text("# Ответы агента на контрольные вопросы\n\n" + "\n".join(answers),
+             "conflicts_ok": f"{ok_conf}/{n_conf}", "refusals_ok": f"{ok_refuse}/{n_ref}",
+             "avg_latency_s": round(sum(lat) / max(1, len(lat)), 1)}
+    (answers_path or ROOT / "reports" / "rag_answers.md").write_text("# Ответы агента на контрольные вопросы\n\n" + "\n".join(answers),
                                                      encoding="utf-8")
     return rows, stats
 
@@ -140,7 +161,8 @@ def main() -> None:
         out += ["## Поиск страницы", "", f"`{json.dumps(st, ensure_ascii=False)}`", "",
                 "| Двигатель | Вопрос | Ранг верной страницы | Топ-3 |", "|---|---|---|---|", *rows, ""]
     if args.agent is not None:
-        rows, st = eval_agent(qs, args.agent or None)
+        ans = Path(args.out).with_name(Path(args.out).stem + "_answers.md") if args.out else None
+        rows, st = eval_agent(qs, args.agent or None, ans)
         agent_stats = st
         print("agent:", st)
         out += ["## Ответы агента", "", f"`{json.dumps(st, ensure_ascii=False)}`", "",
