@@ -362,6 +362,13 @@ function renderVerdict(ev) {
     $(".v-why", node).hidden = false;
   }
   $(".v-raw pre", node).textContent = JSON.stringify(ev.raw, null, 2);
+  if (a.can_ticket && !ev.existing_ticket) {
+    const btn = document.createElement("button");
+    btn.className = "primary v-cta";
+    btn.textContent = "📝 Создать заявку на дефектовку";
+    btn.addEventListener("click", () => send("Создать заявку на дефектовку"));
+    $(".v-actions", node).after(btn);
+  }
   bindRefs(node);
   $(".speak", node).addEventListener("click", () => speak(`${a.headline}. ${a.actions.join(" ")}`));
   if (!("speechSynthesis" in window)) $(".speak", node).hidden = true;

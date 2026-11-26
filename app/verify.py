@@ -73,6 +73,7 @@ def verify_answer(text: str, engine: str, seen: set[tuple[str, int]], extra_numb
             body = body.replace(m.code, " ")
         body = re.sub(r"\b\d{3}[.-]\d{2,7}[.-]?\d*\b", " ", body)
         body = re.sub(r"\bS-\d+\b|\bF\d{2}\b|\bTKT-\d+\b|\d{2}\.\d{2}\.\d{4}", " ", body)
+        body = re.sub(r"\b(0[1-9]|[12]\d|3[01])\.(0[1-9]|1[0-2])\b", " ", body)  # даты вида 08.10
         # номера страниц, рисунков, пунктов и таблиц — не нормативы
         body = re.sub(r"(?i)\b(стр|с|страниц\w*|рис|рисун\w*|табл|таблиц\w*|п|пункт\w*|раздел\w*|гл)\.?\s*\d+(\.\d+)*",
                       " ", body)
