@@ -421,7 +421,10 @@ function inline(s) {
   let m;
   while ((m = re.exec(s))) {
     const before = s.slice(last, m.index);
-    const nums = (before.match(NUM_RE) || []).slice(-3).map((x) => x.replace(/&[a-z]+;/g, "")).join("|");
+    // для подсветки на снимке страницы — самые «говорящие» числа: диапазоны и дроби, без одиночных цифр
+    const found = (before.replace(/&[a-z]+;/g, " ").match(NUM_RE) || []).filter((x) => x.replace(/\D/g, "").length >= 2);
+    const rank = (x) => (/[-–…]|\.\.\./.test(x) ? 2 : 0) + (/[.,]/.test(x) ? 1 : 0);
+    const nums = found.map((x, i) => [x, rank(x), i]).sort((a, b) => b[1] - a[1] || a[2] - b[2]).slice(0, 3).map((x) => x[0]).join("|");
     out += fmt(before) + refChip(m[1], +m[2], nums);
     last = m.index + m[0].length;
   }

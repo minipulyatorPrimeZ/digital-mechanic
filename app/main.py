@@ -187,7 +187,7 @@ def page_png(doc: str, page: int, hl: str = Query(default=""), dpi: int = Query(
     m = load_manuals().get(doc)
     if not m or not (1 <= page <= m.pages):
         raise HTTPException(404, "Нет такой страницы")
-    terms = [t for t in hl.split("|") if t.strip()][:8]
+    terms = [t for t in hl.split("|") if sum(ch.isdigit() for ch in t) >= 2 or len(t.strip()) >= 4][:8]
     key = hashlib.sha1(f"{doc}|{page}|{dpi}|{'|'.join(terms)}".encode()).hexdigest()[:16]
     cache = settings.var_dir / "pages" / f"{doc}_{page}_{key}.png"
     if not cache.exists():

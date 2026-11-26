@@ -1,16 +1,16 @@
-# Цифровой механик — Python 3.10+ (проверено на 3.10, Windows 10/11)
-fastapi>=0.115
-uvicorn>=0.30
-pydantic>=2.7
-httpx>=0.27
-openai>=1.40
-python-dotenv>=1.0
-pymupdf>=1.24
-numpy>=1.26
-snowballstemmer>=2.2
+# Цифровой механик — Python 3.10+ (проверено на 3.10.11, Windows 10). Точные версии проверенной сборки: requirements.lock.txt
+fastapi>=0.115,<1
+uvicorn>=0.30,<1
+pydantic>=2.7,<3
+httpx>=0.27,<1
+openai>=1.40,<4
+python-dotenv>=1.0,<2
+pymupdf>=1.24,<2
+numpy>=1.26,<3
+snowballstemmer>=2.2,<4
 # Гибридный поиск: эмбеддинги bge-m3 и реранкер bge-reranker-v2-m3.
 # Без них приложение работает в режиме RETRIEVAL_MODE=bm25 (см. requirements-light.txt).
-sentence-transformers>=3.0
-torch>=2.3
+sentence-transformers>=3.0,<7
+torch>=2.3,<3
 # Тесты
 pytest>=8

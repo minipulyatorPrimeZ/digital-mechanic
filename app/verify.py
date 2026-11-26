@@ -70,6 +70,9 @@ def verify_answer(text: str, engine: str, seen: set[tuple[str, int]], extra_numb
         s_refs = parse_refs(sent)
         body = REF_RE.sub(" ", sent)
         body = re.sub(r"\bS-\d+\b|\bF\d{2}\b|\bTKT-\d+\b|\d{2}\.\d{2}\.\d{4}", " ", body)
+        # номера страниц, рисунков, пунктов и таблиц — не нормативы
+        body = re.sub(r"(?i)\b(стр|с|страниц\w*|рис|рисун\w*|табл|таблиц\w*|п|пункт\w*|раздел\w*|гл)\.?\s*\d+(\.\d+)*",
+                      " ", body)
         body = re.sub(r"^\s*\d+[.)]\s+", " ", body)  # номер пункта списка
         nums = [n.replace(",", ".") for n in _NUM_IN_TEXT.findall(body)]
         nums = [n for n in nums if not (len(n) == 1 and n.isdigit())]  # одиночные цифры не проверяем

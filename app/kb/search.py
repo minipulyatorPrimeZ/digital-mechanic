@@ -94,6 +94,15 @@ class Retriever:
         log.info("Поиск: %d единиц, режим %s", len(self.units), self.mode)
 
     # --- модели (ленивая загрузка) ---
+    @staticmethod
+    def _cached(repo: str) -> bool:
+        """Модель уже скачана — грузим без обращения к сети (проверка обновлений через прокси может висеть)."""
+        import os
+        from pathlib import Path
+
+        snap = Path(os.environ.get("HF_HOME", "")) / "hub" / ("models--" + repo.replace("/", "--")) / "snapshots"
+        return snap.exists() and any(snap.iterdir())
+
     def _device(self) -> str:
         import torch
 
@@ -108,6 +117,7 @@ class Retriever:
 
             dev = self._device()
             self._embedder = SentenceTransformer(settings.emb_model, device=dev,
+                                                 local_files_only=self._cached(settings.emb_model),
                                                  model_kwargs={"torch_dtype": torch.float16} if dev == "cuda" else {})
         return self._embedder
 
@@ -118,6 +128,7 @@ class Retriever:
 
             dev = self._device()
             self._reranker = CrossEncoder(settings.rerank_model, device=dev, max_length=512,
+                                          local_files_only=self._cached(settings.rerank_model),
                                           model_kwargs={"torch_dtype": torch.float16} if dev == "cuda" else {})
         return self._reranker
 
