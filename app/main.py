@@ -192,6 +192,9 @@ def page_png(doc: str, page: int, hl: str = Query(default=""), dpi: int = Query(
     cache = settings.var_dir / "pages" / f"{doc}_{page}_{key}.png"
     if not cache.exists():
         cache.parent.mkdir(parents=True, exist_ok=True)
+        if not m.path.exists():  # PDF не положили в materials/ — показываем текст страницы из базы знаний
+            _text_page_png(doc, page, terms, cache)
+            return FileResponse(cache, media_type="image/png")
         pdf = pymupdf.open(m.path)
         pg = pdf[page - 1]
         for t in terms:
@@ -205,6 +208,27 @@ def page_png(doc: str, page: int, hl: str = Query(default=""), dpi: int = Query(
                     break
         pg.get_pixmap(dpi=dpi).save(cache)
     return FileResponse(cache, media_type="image/png", headers={"Cache-Control": "max-age=3600"})
+
+
+def _text_page_png(doc: str, page: int, terms: list[str], out: Path) -> None:
+    import html as _html
+
+    p = get_page(doc, page)
+    m = load_manuals()[doc]
+    body = _html.escape(p.text if p else "Текст страницы не найден")
+    for t in terms:
+        for var in _variants(t):
+            esc_var = _html.escape(var)
+            if esc_var in body:
+                body = body.replace(esc_var, f'<span style="background:#ffd21a">{esc_var}</span>')
+                break
+    html_doc = (f'<p style="font-size:9px;color:#666">«{_html.escape(m.code)}», страница PDF {page}. '
+                f'Файл PDF не найден в папке materials — показан текст страницы из базы знаний.</p>'
+                f'<pre style="font-family:monospace;font-size:8px;white-space:pre-wrap">{body}</pre>')
+    d = pymupdf.open()
+    pg = d.new_page(width=595, height=842)
+    pg.insert_htmlbox(pymupdf.Rect(28, 28, 567, 814), html_doc, scale_low=0.5)
+    pg.get_pixmap(dpi=110).save(out)
 
 
 @app.get("/api/page/{doc}/{page}")
