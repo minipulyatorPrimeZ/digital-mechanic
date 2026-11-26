@@ -188,7 +188,10 @@ def tool_get_diagnosis(chat: ChatSession, session_id: str | None = None) -> tupl
     why_refs = refs_in_text(why, v.engine_model)
     for d, p in why_refs:
         _mark_seen(chat, d, p)
-    lines.append(f"Применимость к двигателю: {a.applicability.get('status')}. {why}"
+    applic = {"covered": "в руководствах есть процедуры по этому узлу", "general": "по узлу есть только общие сведения "
+              "и общий осмотр", "absent": "такого узла или инструкции у этого двигателя нет",
+              "unknown": "не определена"}.get(a.applicability.get("status"), "не определена")
+    lines.append(f"Применимость к двигателю: {applic}. {why}"
                  + (" Источники: " + " ".join(f"[[{d}:{p}]]" for d, p in why_refs) if why_refs else ""))
     if a.applicability.get("status") == "absent":
         lines.append("Тип неисправности не подходит к этому двигателю: процедур не приводи, заявку не предлагай. "

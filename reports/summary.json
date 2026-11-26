@@ -39,24 +39,30 @@
     "llm_calls": 1.0,
     "prompt": 4775,
     "completion": 537,
+    "searches": 0.0,
     "latency_s": 6.0,
-    "cost_usd": 0.00208
+    "cost_usd": 0.00208,
+    "search_rub": 0.0
    },
    "question": {
     "turns": 20,
     "llm_calls": 1.0,
     "prompt": 7800,
     "completion": 298,
+    "searches": 0.0,
     "latency_s": 4.9,
-    "cost_usd": 0.0027
+    "cost_usd": 0.0027,
+    "search_rub": 0.0
    },
    "diagnose": {
     "turns": 10,
     "llm_calls": 1.1,
     "prompt": 7509,
     "completion": 1088,
+    "searches": 0.9,
     "latency_s": 12.3,
-    "cost_usd": 0.00356
+    "cost_usd": 0.00356,
+    "search_rub": 0.007
    }
   },
   "cycle": {
@@ -70,8 +76,56 @@
   "search": {
    "device": "cuda",
    "mode": "hybrid",
-   "avg_s": 0.78,
-   "max_s": 0.86
+   "avg_s": 0.92,
+   "max_s": 1.08
+  },
+  "rub_per_search": 0.0078,
+  "fleet": {
+   "vehicles": 50,
+   "checks_per_month": 108.3,
+   "anomaly_share": 0.354,
+   "variants": [
+    {
+     "questions": 2,
+     "llm_usd": 0.8,
+     "llm_rub": 80,
+     "search_rub": 0.3,
+     "per_vehicle_rub": 1.61
+    },
+    {
+     "questions": 3,
+     "llm_usd": 1.09,
+     "llm_rub": 109,
+     "search_rub": 0.3,
+     "per_vehicle_rub": 2.19
+    }
+   ]
+  },
+  "indexing": {
+   "by_model": [
+    {
+     "model": "ds/deepseek-v4-flash-vision",
+     "calls": 162,
+     "prompt": 198360,
+     "completion": 345375,
+     "cost_usd": 0.47
+    },
+    {
+     "model": "ds/deepseek-v4-pro",
+     "calls": 116,
+     "prompt": 890430,
+     "completion": 580281,
+     "cost_usd": 3.47
+    },
+    {
+     "model": "ds/deepseek-v4.1-flash",
+     "calls": 1743,
+     "prompt": 2032495,
+     "completion": 2956705,
+     "cost_usd": 4.16
+    }
+   ],
+   "total_usd": 8.11
   }
  }
 }
