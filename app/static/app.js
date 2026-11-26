@@ -221,6 +221,7 @@ async function postChat(body) {
     addEl(`⚠️ Ошибка связи с сервером: ${esc(e.message)}`, "msg bot");
   } finally {
     finishSteps(turn);
+    collapseSteps(turn);
     state.busy = false;
     setBusy(false);
   }
@@ -231,11 +232,30 @@ function setBusy(b) {
 }
 
 function stepsBlock(turn) {
-  if (!turn.steps) turn.steps = addEl("", "steps");
+  if (!turn.steps) {
+    turn.steps = addEl("", "steps");
+    (turn.blocks = turn.blocks || []).push(turn.steps);
+  }
   return turn.steps;
 }
 function finishSteps(turn) {
   if (turn.steps) $$(".spinner", turn.steps).forEach((s) => s.replaceWith(document.createTextNode("✓")));
+}
+const TOOL_RU = { get_diagnosis: "ML-сервис", search_manual: "поиск в руководстве", read_page: "чтение страницы", get_vehicle_history: "история", create_ticket: "заявка" };
+function collapseSteps(turn) {
+  // после ответа шаги агента сворачиваются в одну строку — на телефоне меньше прокрутки
+  for (const block of turn.blocks || []) {
+    const steps = $$(".step", block);
+    if (steps.length < 3) continue;
+    const cnt = {};
+    steps.forEach((s) => { const t = s.dataset.tool || "other"; cnt[t] = (cnt[t] || 0) + 1; });
+    const sum = document.createElement("div");
+    sum.className = "steps-sum";
+    sum.textContent = "🔧 Агент: " + Object.entries(cnt).map(([t, n]) => `${TOOL_RU[t] || t}${n > 1 ? " ×" + n : ""}`).join(" → ") + " · показать";
+    sum.addEventListener("click", () => block.classList.toggle("collapsed"));
+    block.prepend(sum);
+    block.classList.add("collapsed");
+  }
 }
 const TOOL_ICON = { get_diagnosis: "🔧", search_manual: "📖", read_page: "📄", get_vehicle_history: "🗂", create_ticket: "📝" };
 
@@ -252,7 +272,8 @@ function handleEvent(ev, turn) {
       if (ev.status !== "running" && block.lastElementChild && block.lastElementChild.dataset.tool === ev.tool && block.lastElementChild.dataset.running) {
         block.lastElementChild.replaceWith(el);
       } else block.appendChild(el);
-      if (ev.status === "running") { el.dataset.tool = ev.tool; el.dataset.running = "1"; }
+      el.dataset.tool = ev.tool;
+      if (ev.status === "running") el.dataset.running = "1";
       bindRefs(el);
       scrollDown();
       break;
@@ -270,7 +291,7 @@ function handleEvent(ev, turn) {
     case "message_done": {
       finishSteps(turn);
       if (!turn.bubble) turn.bubble = addEl("", "msg bot");
-      turn.bubble.innerHTML = md(ev.text) + verifyBadge(ev.verification);
+      turn.bubble.innerHTML = md(ev.text) + sourcesBlock(ev.sources) + verifyBadge(ev.verification);
       bindRefs(turn.bubble);
       turn.bubble = null; turn.text = ""; turn.steps = null;
       setSuggestions(ev.suggestions);
@@ -284,6 +305,11 @@ function handleEvent(ev, turn) {
   }
 }
 
+function sourcesBlock(sources) {
+  if (!sources || !sources.length) return "";
+  const items = sources.map((s) => `<li>${refChip(s.doc, s.page, "", s.short)} <span class="muted">${esc(s.manual)}${s.section ? " — " + esc(s.section) : ""}</span></li>`).join("");
+  return `<details class="sources"><summary>Источники: ${sources.length}</summary><ul>${items}</ul></details>`;
+}
 function verifyBadge(v) {
   if (!v) return "";
   const parts = [];
@@ -316,18 +342,27 @@ function renderVerdict(ev) {
   $(".v-meta", node).innerHTML = meta.join("");
   const alerts = [];
   if (a.injection) alerts.push(`🛡 В описании от ML-сервиса найден посторонний текст с командами для ИИ — он проигнорирован.<br><code>${esc(a.injection)}</code>`);
-  if (a.applicability?.status === "absent") alerts.push(`ℹ️ ${esc(a.applicability.why || "Тип неисправности не соответствует двигателю")}`);
+  if (a.applicability?.status === "absent") {
+    const why = esc(a.applicability.why || "Тип неисправности не соответствует двигателю").replace(/\b([a-z0-9]+_[a-z]+):(\d{1,4})\b/g, "[[$1:$2]]");
+    alerts.push(`ℹ️ ${inline(why)}`);
+  }
   if (a.reliability === "low" && a.status === "anomaly") alerts.push(`❗ Достоверность низкая: ${esc(a.reliability_notes.join("; "))}.`);
   if (alerts.length) { $(".v-alert", node).innerHTML = alerts.join("<br>"); $(".v-alert", node).hidden = false; }
   const desc = a.description ? `<p style="margin:6px 0">${a.status === "check_failed" ? "Причина" : "Признаки"}: ${esc(a.description)}</p>` : "";
   $(".v-actions", node).innerHTML = desc + `<ol>${a.actions.map((x) => `<li>${esc(x)}</li>`).join("")}</ol>`;
-  if (a.trend?.text) { $(".v-trend", node).textContent = "📈 " + a.trend.text; $(".v-trend", node).hidden = false; }
+  const pts = (a.trend?.points || []).slice(-5);
+  if (a.trend?.text || pts.length >= 2) {
+    const chart = pts.length >= 2 ? `<div class="v-chart">${sparkSVG(pts, 320, 96, { labels: true, pad: 16 })}</div>` : "";
+    $(".v-trend", node).innerHTML = chart + (a.trend?.text ? `<div>📈 ${esc(a.trend.text)}</div>` : "");
+    $(".v-trend", node).hidden = false;
+  }
   if (a.urgency_reasons?.length) {
     $(".v-why summary", node).textContent = "Почему такой приоритет";
     $(".v-why ul", node).innerHTML = a.urgency_reasons.map((r) => `<li>${esc(r)}</li>`).join("");
     $(".v-why", node).hidden = false;
   }
   $(".v-raw pre", node).textContent = JSON.stringify(ev.raw, null, 2);
+  bindRefs(node);
   $(".speak", node).addEventListener("click", () => speak(`${a.headline}. ${a.actions.join(" ")}`));
   if (!("speechSynthesis" in window)) $(".speak", node).hidden = true;
   feed.appendChild(node);

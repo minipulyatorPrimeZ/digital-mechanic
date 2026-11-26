@@ -76,6 +76,20 @@ def get_chat(chat_id: str, vehicle_id: str, session_id: str | None = None) -> Ch
 # ------------------------------------------------------------------ инструменты
 
 
+def refs_in_text(text: str, engine: str) -> list[tuple[str, int]]:
+    """Ссылки на страницы внутри текста карточки: «yamz536_re:48» или «536.3902150 РЭ, стр. 48»."""
+    allowed = {m.id: m for m in manuals_for_engine(engine)}
+    out = []
+    for d, p in re.findall(r"\b([a-z0-9]+_[a-z]+):(\d{1,4})\b", text or ""):
+        if d in allowed and get_page(d, int(p)) and (d, int(p)) not in out:
+            out.append((d, int(p)))
+    for m in allowed.values():
+        for p in re.findall(re.escape(m.code) + r"[»\"]?,?\s*стр\.?\s*(\d{1,4})", text or ""):
+            if get_page(m.id, int(p)) and (m.id, int(p)) not in out:
+                out.append((m.id, int(p)))
+    return out
+
+
 def _mark_seen(chat: ChatSession, doc: str, page: int, section: str = "") -> None:
     m = load_manuals()[doc]
     chat.seen.setdefault((doc, page), {"doc": doc, "page": page, "short": m.short, "manual": m.code,
@@ -137,7 +151,12 @@ def tool_get_diagnosis(chat: ChatSession, session_id: str | None = None) -> tupl
 
     lines.append(f"Тип: {a.code} {a.title}. Узел: {a.system}. Интенсивность: {a.intensity}.")
     lines.append(f"Достоверность: {a.reliability} ({'; '.join(a.reliability_notes)}).")
-    lines.append(f"Применимость к двигателю: {a.applicability.get('status')}. {a.applicability.get('why', '')}")
+    why = a.applicability.get("why", "")
+    why_refs = refs_in_text(why, v.engine_model)
+    for d, p in why_refs:
+        _mark_seen(chat, d, p)
+    lines.append(f"Применимость к двигателю: {a.applicability.get('status')}. {why}"
+                 + (" Источники: " + " ".join(f"[[{d}:{p}]]" for d, p in why_refs) if why_refs else ""))
     if a.applicability.get("status") == "absent":
         lines.append("Тип неисправности не подходит к этому двигателю: процедур не приводи, заявку не предлагай, "
                      "рекомендуй повторную запись и дефектовку специалистом.")

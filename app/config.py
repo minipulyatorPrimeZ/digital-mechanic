@@ -8,6 +8,7 @@ from pathlib import Path
 from dotenv import load_dotenv
 
 ROOT = Path(__file__).resolve().parents[1]
+load_dotenv(ROOT / ".env.local", override=False)  # локальные переопределения для разработки (не в git)
 load_dotenv(ROOT / ".env", override=False)
 
 # Кэши моделей внутри папки проекта, если не заданы снаружи.
