@@ -18,6 +18,18 @@ os.environ.setdefault("HF_HUB_DISABLE_TELEMETRY", "1")
 os.environ.setdefault("HF_HUB_DISABLE_XET", "1")  # обычная HTTP-загрузка надёжнее через прокси
 
 
+def _hf_cached(repo: str) -> bool:
+    snap = Path(os.environ["HF_HOME"]) / "hub" / ("models--" + repo.replace("/", "--")) / "snapshots"
+    return snap.exists() and any(snap.iterdir())
+
+
+# Модели поиска уже скачаны — работаем без сети: иначе при старте библиотеки ходят на huggingface.co за проверками,
+# а там, где сайт недоступен, запуск подвисает. Скачивание — scripts/download_models.py (до скачивания флаг не ставится).
+if _hf_cached(os.getenv("EMB_MODEL", "BAAI/bge-m3")) and _hf_cached(os.getenv("RERANK_MODEL", "BAAI/bge-reranker-v2-m3")):
+    os.environ.setdefault("HF_HUB_OFFLINE", "1")
+    os.environ.setdefault("TRANSFORMERS_OFFLINE", "1")
+
+
 def _path(value: str, default: str) -> Path:
     p = Path(value or default)
     return p if p.is_absolute() else ROOT / p

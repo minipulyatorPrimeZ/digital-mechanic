@@ -364,6 +364,55 @@ def health():
             "llm": settings.llm_main.model, "fault_types": len(fault_types())}
 
 
+def _lan_base(request: Request) -> str:
+    """Адрес приложения для QR-наклеек: если страницу открыли как localhost — подставляем адрес компьютера в сети,
+    иначе телефон по наклейке не откроет приложение."""
+    import socket
+
+    base = str(request.base_url).rstrip("/")
+    host = request.url.hostname or ""
+    if host in ("localhost", "127.0.0.1", "::1"):
+        try:
+            with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+                s.connect(("10.255.255.255", 1))
+                base = base.replace(host, s.getsockname()[0], 1)
+        except OSError:
+            pass
+    return base
+
+
+@app.get("/qr")
+def qr_stickers(request: Request, v: str | None = None, base: str | None = None):
+    """QR-наклейки на машины: механик наводит камеру телефона на кабину — открывается проверка этой машины."""
+    import html
+
+    import segno
+
+    root = (base or _lan_base(request)).rstrip("/")
+    fleet = load_fleet()
+    vs = [fleet[v]] if v and v in fleet else list(fleet.values())
+    cards = []
+    for x in vs:
+        url = f"{root}/?v={x.vehicle_id}&from=qr"
+        svg = segno.make(url, error="m").svg_inline(scale=4, border=2)
+        cards.append(f"""<div class="st">{svg}<div><b>{html.escape(x.vehicle_id)}</b><span>{html.escape(x.garage_no)} · \
+{html.escape(x.title)}</span><span>{html.escape(x.engine_model)}</span><small>Наведите камеру телефона — откроется \
+проверка этой машины</small></div></div>""")
+    page = f"""<!doctype html><html lang="ru"><head><meta charset="utf-8"><title>QR-наклейки — Цифровой механик</title>
+<meta name="viewport" content="width=device-width, initial-scale=1"><style>
+body{{font-family:system-ui,Segoe UI,Roboto,sans-serif;margin:16px;color:#142033}}
+.bar{{display:flex;gap:12px;align-items:center;margin-bottom:12px}} .bar small{{color:#5b6676}}
+.grid{{display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:10px}}
+.st{{display:flex;gap:10px;align-items:center;border:2px dashed #b9c2cf;border-radius:10px;padding:8px;break-inside:avoid}}
+.st svg{{width:120px;height:120px;flex:none}} .st b{{font-size:1.35rem;display:block}} .st span{{display:block;font-size:.9rem}}
+.st small{{display:block;color:#5b6676;margin-top:4px;font-size:.75rem}}
+@media print{{.bar{{display:none}} body{{margin:6mm}}}}
+</style></head><body><div class="bar"><b>QR-наклейки для машин парка ({len(vs)})</b>
+<button onclick="print()">Печать</button><small>Адрес в кодах: {html.escape(root)} — телефон механика должен быть
+в той же сети.</small></div><div class="grid">{''.join(cards)}</div></body></html>"""
+    return Response(page, media_type="text/html; charset=utf-8")
+
+
 @app.get("/sw.js")
 def service_worker():
     # service worker отдаётся из корня — его область действия весь сайт (установка как приложение на телефон)

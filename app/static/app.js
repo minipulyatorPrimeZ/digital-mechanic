@@ -1025,7 +1025,12 @@ window.addEventListener("appinstalled", () => { $("#install-bar").hidden = true;
     const last = store.get("vehicle", null);
     const params = new URLSearchParams(location.search);
     const v = params.get("v") || last;
-    if (v && state.vehicles.some((x) => x.vehicle_id === v)) await selectVehicle(v, params.get("s") || undefined);
+    if (v && state.vehicles.some((x) => x.vehicle_id === v)) {
+      await selectVehicle(v, params.get("s") || undefined);
+      if (params.get("from") === "qr") {
+        addEl(`🏷 Машина выбрана по QR-наклейке: <b>${esc(v)}</b> · ${esc(state.detail?.title || "")}. Нажмите «Получить результат диагностики» или скажите «покажи результат».`, "msg bot");
+      }
+    }
     if (["fleet", "audit"].includes(params.get("view"))) showView(params.get("view"));
   } catch (e) {
     addEl(`⚠️ Не удалось загрузить список машин: ${esc(e.message)}`, "msg bot");

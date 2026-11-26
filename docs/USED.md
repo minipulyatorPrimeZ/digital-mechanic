@@ -29,6 +29,7 @@
 | numpy | Поиск: BM25 и косинусная близость |
 | snowballstemmer / PyStemmer | Стемминг русского языка для BM25 |
 | sentence-transformers, torch, transformers, huggingface_hub | Эмбеддинги и реранкер |
+| segno | QR-наклейки на машины: камера телефона открывает проверку машины |
 | cryptography | `run.py --https`: самоподписанный сертификат для голосового ввода с телефона в локальной сети |
 | pytest | Тесты |
 

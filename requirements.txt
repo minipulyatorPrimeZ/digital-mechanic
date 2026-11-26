@@ -14,6 +14,8 @@ PyStemmer>=2.2; python_version < "3.14"
 # Без них приложение работает в режиме RETRIEVAL_MODE=bm25 (см. requirements-light.txt).
 sentence-transformers>=3.0,<7
 torch>=2.3,<3
+# QR-наклейки на машины (/qr)
+segno>=1.6
 # run.py --https: самоподписанный сертификат (голосовой ввод с телефона в локальной сети)
 cryptography>=42
 # Тесты
