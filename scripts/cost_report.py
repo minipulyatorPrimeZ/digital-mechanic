@@ -188,7 +188,7 @@ def main() -> None:
     for r_ in idx_rows:
         md.append(f"| {r_['model']} | {r_['calls']} | {r_['prompt']} | {r_['completion']} | {r_['cost_usd']} |")
     md += [f"| **Итого** | | | | **${idx_total} ≈ {idx_total * rate:.0f} ₽** |", "",
-           "Плюс эмбеддинги 6170 фрагментов на GPU — минуты работы видеокарты. Новое руководство обходится "
+           "Плюс эмбеддинги 6101 фрагмента на GPU — минуты работы видеокарты. Новое руководство обходится "
            "пропорционально числу страниц."]
     (ROOT / "reports" / "cost.md").write_text("\n".join(md), encoding="utf-8")
     sp = ROOT / "reports" / "summary.json"
