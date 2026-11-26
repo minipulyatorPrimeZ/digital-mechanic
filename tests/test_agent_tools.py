@@ -1,0 +1,72 @@
+"""Инструменты агента без LLM и без сети: черновик заявки, ссылки из карточек, детерминированные ответы."""
+import os
+
+os.environ.setdefault("RETRIEVAL_MODE", "bm25")
+
+from app import agent  # noqa: E402
+from app.fleet import load_fleet  # noqa: E402
+from app.rules import assess  # noqa: E402
+
+
+def _chat(vid: str, sid: str):
+    chat = agent.ChatSession(chat_id=f"t-{vid}-{sid}", vehicle=load_fleet()[vid], session_id=sid)
+    v = chat.vehicle
+    chat.assessments[sid] = assess(v.session(sid), v)
+    return chat
+
+
+def test_refs_in_text_only_own_engine():
+    text = "см. yamz536_re:48 и zmz409_rk:230, а также «536.3902150 РЭ», стр. 49"
+    refs = agent.refs_in_text(text, "ЯМЗ-536")
+    assert ("yamz536_re", 48) in refs and ("yamz536_re", 49) in refs
+    assert all(d.startswith("yamz536") for d, _ in refs)
+
+
+def test_create_ticket_rejects_foreign_and_accepts_own(monkeypatch):
+    # отдельная база заявок для теста (в ТОиР ничего не уходит)
+    import sqlite3
+    from pathlib import Path
+
+    db = Path(__file__).resolve().parents[1] / ".tmp" / "test_tickets.db"
+    db.parent.mkdir(exist_ok=True)
+    db.unlink(missing_ok=True)
+    real_db = agent.tickets._db
+
+    def temp_db():
+        con = sqlite3.connect(db, check_same_thread=False)
+        con.execute(real_db().execute("SELECT sql FROM sqlite_master WHERE name='tickets'").fetchone()[0]
+                    .replace("CREATE TABLE", "CREATE TABLE IF NOT EXISTS"))
+        return con
+
+    monkeypatch.setattr(agent.tickets, "_db", temp_db)
+    chat = _chat("B418HK98", "S-0009")
+    text, events = agent.tool_create_ticket(chat, "Износ привода клапанов", ["Проверить зазоры"], [],
+                                            [{"doc": "zmz409_rk", "page": 230}])
+    assert "не прошёл проверку" in text and not any(e["type"] == "ticket_draft" for e in events)
+    text, events = agent.tool_create_ticket(chat, "Износ привода клапанов",
+                                            ["Проверить тепловые зазоры [[yamz236_re:33]]"],
+                                            ["Прокладка крышки головки [[yamz236_re:34]]"], [])
+    draft = next(e["draft"] for e in events if e["type"] == "ticket_draft")
+    p = draft["payload"]
+    assert p["urgency"] == "high"  # приоритет ставит код, а не модель
+    assert p["operations"] == ["Проверить тепловые зазоры"] and p["spare_parts"] == ["Прокладка крышки головки"]
+    assert {r["pdf_page"] for r in p["references"]} == {33, 34}
+    assert all(r["manual"] == "236-3902150-Б РЭ" for r in p["references"])
+
+
+def test_ticket_blocked_for_absent_and_failed():
+    chat = _chat("K354KC98", "S-0087")  # зажигание у дизеля
+    text, events = agent.tool_create_ticket(chat, "x", ["y"], [], [{"doc": "yamz536_re", "page": 48}])
+    assert "нет процедуры" in text or "не оформляется" in text or "нельзя" in text
+    chat2 = _chat("P456AT178", "S-0003")
+    text2, _ = agent.tool_create_ticket(chat2, "x", ["y"], [], [{"doc": "yamz236_rk", "page": 286}])
+    assert "повторите запись" in text2.lower() or "не оформляется" in text2
+
+
+def test_deterministic_replies():
+    a = _chat("P456AT178", "S-0003").current_assessment()
+    t = agent._deterministic_reply(a)
+    assert "заключение о двигателе по ней не формируется" in t and "Заявку" in t
+    n = _chat("M333YK47", "S-0006").current_assessment()
+    t2 = agent._deterministic_reply(n)
+    assert "Отклонений не выявлено" in t2 and "F08" in t2

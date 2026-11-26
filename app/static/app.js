@@ -86,6 +86,7 @@ $("#plate-photo").addEventListener("change", async (e) => {
 });
 
 async function selectVehicle(id, sessionId) {
+  if (state.abort) state.abort.abort();  // ответ по прошлой машине больше не нужен
   const d = await api("/api/vehicle/" + encodeURIComponent(id));
   state.detail = d;
   state.vehicle = state.vehicles.find((v) => v.vehicle_id === id);
@@ -197,9 +198,10 @@ async function postChat(body) {
   setBusy(true);
   setSuggestions([]);
   const turn = { steps: null, bubble: null, text: "" };
+  state.abort = new AbortController();
   try {
     const r = await fetch("/api/chat", {
-      method: "POST", headers: { "Content-Type": "application/json" },
+      method: "POST", headers: { "Content-Type": "application/json" }, signal: state.abort.signal,
       body: JSON.stringify({ chat_id: state.chatId, vehicle_id: state.vehicle.vehicle_id, ...body }),
     });
     if (!r.ok) throw new Error(await r.text());
@@ -218,7 +220,7 @@ async function postChat(body) {
       }
     }
   } catch (e) {
-    addEl(`⚠️ Ошибка связи с сервером: ${esc(e.message)}`, "msg bot");
+    if (e.name !== "AbortError") addEl(`⚠️ Ошибка связи с сервером: ${esc(e.message)}`, "msg bot");
   } finally {
     finishSteps(turn);
     collapseSteps(turn);
@@ -412,7 +414,11 @@ function renderTicket(d) {
     try {
       const r = await fetch(`/api/tickets/${d.draft_id}/submit`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ chat_id: state.chatId }) });
       const j = await r.json();
-      if (!r.ok || !j.ok) throw new Error(j.message || j.detail || "ошибка ТОиР");
+      if (!r.ok || !j.ok) {
+        const det = typeof j.detail === "object" ? JSON.stringify(j.detail) : j.detail;
+        throw new Error([j.message, det].filter(Boolean).join(": ") || "ошибка ТОиР");
+      }
+      $$(".v-cta").forEach((b) => b.remove());
       el.classList.add("sent");
       el.querySelector(".t-actions").innerHTML = `<div class="t-ok">✅ Заявка ${esc(j.ticket_id)} зарегистрирована в ТОиР</div>`;
       if (state.detail) state.detail.tickets.push({ ticket_id: j.ticket_id, session_id: p.session_id });
