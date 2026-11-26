@@ -116,3 +116,28 @@ def test_part_numbers_only_from_manual_pages():
     assert out[0] == "Масляный насос 236-1307010-А3"
     assert "236-9999999" not in out[1] and out[1].startswith("Прокладка")
     assert check == {"found": 1, "removed": ["236-9999999-Б"]}
+
+
+def test_ticket_button_builds_draft_from_card(monkeypatch):
+    import sqlite3
+    from pathlib import Path
+
+    db = Path(__file__).resolve().parents[1] / ".tmp" / "test_card_ticket.db"
+    db.parent.mkdir(exist_ok=True)
+    db.unlink(missing_ok=True)
+    real_db = agent.tickets._db
+
+    def temp_db():
+        con = sqlite3.connect(db, check_same_thread=False)
+        con.execute(real_db().execute("SELECT sql FROM sqlite_master WHERE name='tickets'").fetchone()[0]
+                    .replace("CREATE TABLE", "CREATE TABLE IF NOT EXISTS"))
+        return con
+
+    monkeypatch.setattr(agent.tickets, "_db", temp_db)
+    chat = _chat("B418HK98", "S-0009")
+    args = agent.ticket_args_from_card(chat, "зазор 0,5 мм на 3-м цилиндре")
+    assert args and args["operations"] and args["references"] and "зазор 0,5" in args["conclusion"]
+    text, events = agent.tool_create_ticket(chat, **args)
+    draft = next(e["draft"] for e in events if e["type"] == "ticket_draft")
+    assert draft["payload"]["urgency"] == "high" and all("[[" not in o for o in draft["payload"]["operations"])
+    assert agent.ticket_args_from_card(_chat("K354KC98", "S-0087")) is None  # узла нет — заявки по кнопке нет

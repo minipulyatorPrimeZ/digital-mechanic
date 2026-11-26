@@ -349,6 +349,39 @@ def check_part_numbers(parts: list[str], pages: set) -> tuple[list[str], dict]:
     return out, {"found": found, "removed": removed}
 
 
+def ticket_args_from_card(chat: ChatSession, note: str = "") -> dict | None:
+    """Кнопка «Создать заявку»: состав заявки — из карточки неисправности этого двигателя (работы, запчасти и ссылки
+    собраны заранее по руководствам и проверены кодом). Мгновенно и без риска: модель здесь не нужна. Свободную
+    просьбу в чате («добавь замену прокладки») по-прежнему собирает агент."""
+    a = chat.current_assessment()
+    if a is None or a.status != "anomaly":
+        return None
+    card = card_for(chat.engine, a.code)
+    if not card or not card.get("operations"):
+        return None
+    own = {m.id for m in manuals_for_engine(chat.engine)}
+    ops, refs = [], []
+    for o in card["operations"]:
+        rs = [r for r in o.get("refs", []) if r.split(":")[0] in own]
+        ops.append(o["text"] + "".join(f" [[{r}]]" for r in rs))
+        for r in rs:
+            d, p = r.split(":")
+            refs.append({"doc": d, "page": int(p)})
+            _mark_seen(chat, d, int(p))  # страницы карточки проверены при сборке базы — это найденные страницы
+    parts = [p["name"] + (f" [[{p['ref']}]]" if p.get("ref") and p["ref"].split(":")[0] in own else "")
+             for p in card.get("parts", []) if p.get("name")]
+    desc = (a.description or "").strip().rstrip(".")
+    conclusion = f"{a.title}: {desc}" if desc else a.title
+    insp = (a.inspection or {}).get("note")
+    if note:
+        conclusion += f". {note.strip().rstrip('.')}"
+    elif insp:
+        conclusion += f". Осмотр механика: {insp.strip().rstrip('.')}"
+    if a.score is not None:
+        conclusion += f" (проверка {a.session_id}, anomaly_score {a.score:.2f})"
+    return {"conclusion": conclusion[:700], "operations": ops, "spare_parts": parts, "references": refs}
+
+
 def _evidence_refs(chat: ChatSession, refs: list[dict]) -> tuple[list[dict], list[str]]:
     keep, dropped = [], []
     own = {m.id for m in manuals_for_engine(chat.engine)}
@@ -622,6 +655,11 @@ def _run_turn(chat, user_text, forced_tool, note) -> Iterator[dict]:
                    "verification": None, "sources": [], "suggestions": ["Получить результат диагностики"]}
             return
         a = chat.current_assessment()
+        if name == "create_ticket" and any(e["type"] == "ticket_draft" for e in events):
+            text = "Черновик заявки готов — проверьте состав и нажмите «Отправить в ТОиР»."
+            chat.messages.append({"role": "assistant", "content": text})
+            yield {"type": "message_done", "text": text, "verification": None, "sources": [], "suggestions": []}
+            return
         if name == "get_diagnosis" and a and a.status in ("check_failed", "normal"):
             # Сбой записи и норма: ответ полностью детерминирован — быстро и без риска лишних выводов о двигателе.
             text = _deterministic_reply(a)

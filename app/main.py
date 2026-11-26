@@ -159,6 +159,13 @@ def chat(body: dict = Body(...)):
         sid = session_id or get_vehicle(vehicle_id).latest["session_id"]
         return _sse(agent.run_turn(c, user_text=f"Получить результат диагностики (проверка {sid})",
                                    forced_tool=("get_diagnosis", {"session_id": sid})))
+    if action == "ticket":  # кнопка «Создать заявку»: состав — из проверенной карточки неисправности, без модели
+        note = str(body.get("note") or "").strip()[:500]
+        text = "Создать заявку на дефектовку" + (f". {note}" if note else "")
+        args = agent.ticket_args_from_card(c, note)
+        if args:
+            return _sse(agent.run_turn(c, user_text=text, forced_tool=("create_ticket", args)))
+        return _sse(agent.run_turn(c, user_text=text))  # карточки нет — заявку собирает агент
     text = str(body.get("text") or "").strip()
     if not text:
         raise HTTPException(400, "Пустое сообщение")

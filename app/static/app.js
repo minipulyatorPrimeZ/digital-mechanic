@@ -174,6 +174,7 @@ function setSuggestions(list) {
   $$("#suggestions button").forEach((b) => b.addEventListener("click", () => {
     const t = b.textContent;
     if (t === "Получить результат диагностики") diagnose();
+    else if (t === "Создать заявку на дефектовку") requestTicket();
     else send(t);
   }));
 }
@@ -183,6 +184,12 @@ function diagnose() {
   if (!state.vehicle || state.busy) return;
   addEl(esc(`Получить результат диагностики · ${state.sessionId}`), "msg user");
   postChat({ action: "diagnose", session_id: state.sessionId });
+}
+// кнопка «Создать заявку»: состав собирает код из проверенной карточки неисправности — мгновенно
+function requestTicket(note = "") {
+  if (!state.vehicle || state.busy) return;
+  addEl(esc("Создать заявку на дефектовку" + (note ? ` · ${note}` : "")), "msg user");
+  postChat({ action: "ticket", session_id: state.sessionId, note });
 }
 $("#chat-form").addEventListener("submit", (e) => { e.preventDefault(); send($("#chat-input").value); });
 $("#chat-input").addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); send($("#chat-input").value); } });
@@ -413,7 +420,7 @@ function ticketCta(a) {
   const btn = document.createElement("button");
   btn.className = "primary v-cta";
   btn.textContent = "📝 Создать заявку на дефектовку";
-  btn.addEventListener("click", () => send("Создать заявку на дефектовку"));
+  btn.addEventListener("click", () => requestTicket());
   return btn;
 }
 // Низкая уверенность ML: сначала осмотр узла на машине, механик отмечает результат (разъяснение заказчика)
@@ -820,7 +827,7 @@ async function guideTicket() {
     } catch { /* отметка не прошла — заявку проверит агент */ }
   }
   closeGuide();
-  send(`Создать заявку на дефектовку. ${note}`);
+  requestTicket(note);
 }
 function currentAssessmentHint() { return state.lastAssessment || null; }
 function guideHearAnswer(text) {
