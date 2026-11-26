@@ -12,5 +12,13 @@
   "norm_gold_page_cited": "31/33",
   "refusals_ok": "6/6",
   "avg_latency_s": 9.5
+ },
+ "agent_fleet": {
+  "answers": 69,
+  "refs_ok": "339/339",
+  "foreign_engine_refs": 0,
+  "numbers_ok": "424/435",
+  "avg_latency_s": 10.0,
+  "errors": 0
  }
 }
