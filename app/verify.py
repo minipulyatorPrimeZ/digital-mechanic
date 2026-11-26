@@ -11,7 +11,7 @@ import re
 
 from app.kb.manuals import load_manuals, manuals_for_engine
 from app.kb.store import get_page
-from app.kb.textutil import numbers_in
+from app.kb.textutil import join_thousands, numbers_in
 
 REF_RE = re.compile(r"\[\[([a-z0-9_]+):(\d{1,4})\]\]")
 _NUM_IN_TEXT = re.compile(r"(?<![\w.,/-])\d+(?:[.,]\d+)?(?![\w])")
@@ -80,10 +80,10 @@ def verify_answer(text: str, engine: str, seen: set[tuple[str, int]], extra_numb
         body = re.sub(r"\bS-\d+\b|\bF\d{2}\b|\bTKT-\d+\b|\d{2}\.\d{2}\.\d{4}", " ", body)
         body = re.sub(r"\b(0[1-9]|[12]\d|3[01])\.(0[1-9]|1[0-2])\b", " ", body)  # даты вида 08.10
         # номера страниц, рисунков, пунктов и таблиц — не нормативы
-        body = re.sub(r"(?i)\b(стр|с|страниц\w*|рис|рисун\w*|табл|таблиц\w*|п|пункт\w*|раздел\w*|гл)\.?\s*\d+(\.\d+)*",
-                      " ", body)
+        body = re.sub(r"(?i)\b(стр|с|страниц\w*|рис|рисун\w*|табл|таблиц\w*|п|пункт\w*|раздел\w*|гл)\.?\s*\d+(\.\d+)*"
+                      r"(\s*(,|и|или)\s*\d+(\.\d+)*)*", " ", body)  # и списки: «страницы 28 и 138»
         body = re.sub(r"^\s*\d+[.)]\s+", " ", body)  # номер пункта списка
-        nums = [n.replace(",", ".") for n in _NUM_IN_TEXT.findall(body)]
+        nums = [n.replace(",", ".") for n in _NUM_IN_TEXT.findall(join_thousands(body))]  # «200 000» — одно число
         nums = [n for n in nums if not (len(n) == 1 and n.isdigit())]  # одиночные цифры не проверяем
         if not nums:
             continue

@@ -57,3 +57,12 @@ def test_page_numbers_after_abbreviation_not_checked_as_norms():
     seen = {("yamz236_re", 31)}
     rep = verify_answer("«236-3902150-Б РЭ», стр. 31: зазор 0,25-0,30 мм [[yamz236_re:31]].", "ЯМЗ-236М2", seen)
     assert rep["numbers_unverified"] == []
+
+
+def test_thousands_and_page_lists_not_false_alarms():
+    seen = {("yamz536_re", 163), ("yamz236_re", 28), ("yamz236_re", 138)}
+    rep = verify_answer("Страницы 28 и 138 РЭ расходятся [[yamz236_re:28]] [[yamz236_re:138]].", "ЯМЗ-236М2", seen)
+    assert rep["numbers_unverified"] == []
+    from app.kb.textutil import numbers_in
+
+    assert "200000" in numbers_in("ремни — 200 000 км") and "200" in numbers_in("ремни — 200 000 км")

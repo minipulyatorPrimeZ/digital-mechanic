@@ -70,12 +70,25 @@ def tokenize(text: str) -> list[str]:
 _NUM = re.compile(r"(?<![\d.,])\d+(?:[.,]\d+)?(?!\d)")
 
 
+THOUSANDS = re.compile(r"(?<=\d)[    ](?=\d{3}(?![\d.,]))")
+
+
+def join_thousands(text: str) -> str:
+    """«200 000» → «200000»: разряды через пробел — одно число."""
+    return THOUSANDS.sub("", text)
+
+
 def numbers_in(text: str) -> set[str]:
-    """Все числа текста в каноническом виде: '98,1' → '98.1', '0,16' → '0.16'."""
+    """Все числа текста в каноническом виде: '98,1' → '98.1', '0,16' → '0.16'.
+
+    Числа с разрядами через пробел («200 000») добавляются и целиком, и по частям: в таблицах сканов пробел между
+    колонками неотличим от разделителя разрядов."""
     nums = set()
-    for m in _NUM.finditer(text.replace(" ", " ")):
-        v = m.group(0).replace(",", ".")
-        nums.add(v)
-        if "." in v:
-            nums.add(v.rstrip("0").rstrip("."))
+    text = text.replace(" ", " ").replace(" ", " ")
+    for t in (text, join_thousands(text)):
+        for m in _NUM.finditer(t):
+            v = m.group(0).replace(",", ".")
+            nums.add(v)
+            if "." in v:
+                nums.add(v.rstrip("0").rstrip("."))
     return nums

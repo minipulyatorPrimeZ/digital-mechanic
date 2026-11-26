@@ -16,10 +16,10 @@
  },
  "agent_fleet": {
   "answers": 69,
-  "refs_ok": "331/331",
+  "refs_ok": "356/356",
   "foreign_engine_refs": 0,
-  "numbers_ok": "415/417",
-  "avg_latency_s": 12.4,
+  "numbers_ok": "456/461",
+  "avg_latency_s": 10.9,
   "errors": 0
  },
  "fleet": {
