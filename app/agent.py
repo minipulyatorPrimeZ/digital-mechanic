@@ -220,10 +220,11 @@ def tool_create_ticket(chat: ChatSession, conclusion: str, operations: list, spa
     # ссылки, написанные прямо в тексте работ, тоже учитываем
     from app.verify import parse_refs, REF_RE
 
-    for op in operations or []:
-        for d, p in parse_refs(str(op)):
+    for item in list(operations or []) + list(spare_parts or []):
+        for d, p in parse_refs(str(item)):
             refs.append({"manual": d, "page": p})
     ops = [REF_RE.sub("", str(o)).strip(" ;,") for o in operations or []]
+    spare_parts = [REF_RE.sub("", str(s)).strip(" ;,") for s in spare_parts or []]
     if a is not None:
         existing = tickets.tickets_for(chat.vehicle.vehicle_id, a.session_id)
         if existing:

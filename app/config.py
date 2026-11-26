@@ -58,6 +58,7 @@ class Settings:
     emb_device: str = os.getenv("EMB_DEVICE", "auto")
     emb_model: str = os.getenv("EMB_MODEL", "BAAI/bge-m3")
     rerank_model: str = os.getenv("RERANK_MODEL", "BAAI/bge-reranker-v2-m3")
+    rerank: bool = os.getenv("RERANK", "1") not in ("0", "false", "no")
 
 
 settings = Settings()

@@ -79,6 +79,7 @@ class Retriever:
         self.emb = None
         self._embedder = None
         self._reranker = None
+        self._rerank_failed = False
         emb_path = idx_dir / "emb.npy"
         if self.mode == "hybrid" and emb_path.exists():
             try:
@@ -172,26 +173,33 @@ class Retriever:
             best = max(chunks, key=unit_rank)
             passages.append(best)
 
-        if self.mode == "hybrid":
+        if self.mode == "hybrid" and settings.rerank and not self._rerank_failed:
             pairs = []
             for ui in passages:
                 u = self.units[ui]
                 pairs.append((query, (u["section"] + "\n" if u["section"] else "") + u["text"][:1500]))
-            with _lock:
-                raw = np.asarray(self.reranker().predict(pairs, batch_size=16, show_progress_bar=False), dtype=np.float32)
-            probs = raw if (raw.min() >= 0 and raw.max() <= 1) else 1 / (1 + np.exp(-raw))
-            order = np.argsort(-probs)
-            hits = []
-            for j in order[:k]:
-                u = self.units[passages[j]]
-                hits.append(Hit(u["doc"], u["page"], u["section"], u["text"], float(probs[j]), "rerank"))
-            return hits
+            try:
+                with _lock:
+                    raw = np.asarray(self.reranker().predict(pairs, batch_size=16, show_progress_bar=False),
+                                     dtype=np.float32)
+            except Exception as e:  # нет модели или памяти — работаем без реранкера
+                log.warning("Реранкер недоступен (%s), ранжирование по RRF", e)
+                self._rerank_failed = True
+                raw = None
+            if raw is not None:
+                probs = raw if (raw.min() >= 0 and raw.max() <= 1) else 1 / (1 + np.exp(-raw))
+                order = np.argsort(-probs)
+                hits = []
+                for j in order[:k]:
+                    u = self.units[passages[j]]
+                    hits.append(Hit(u["doc"], u["page"], u["section"], u["text"], float(probs[j]), "rerank"))
+                return hits
 
         hits = []
         mx = max(page_score.values())
         for key, ui in list(zip(top_pages, passages))[:k]:
             u = self.units[ui]
-            hits.append(Hit(u["doc"], u["page"], u["section"], u["text"], page_score[key] / mx, "bm25"))
+            hits.append(Hit(u["doc"], u["page"], u["section"], u["text"], page_score[key] / mx, "rrf"))
         return hits
 
 
