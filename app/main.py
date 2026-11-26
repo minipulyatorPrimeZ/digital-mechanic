@@ -205,6 +205,13 @@ def submit_ticket(draft_id: str, body: dict = Body(default={})):
     return {"ok": True, "ticket_id": d["ticket_id"], "draft": d}
 
 
+@app.post("/api/consent")
+def consent(body: dict = Body(default={})):
+    """Отметка согласия на обработку персональных данных (152-ФЗ): когда и какая версия текста."""
+    audit.event("consent", "", detail={"at": str(body.get("at") or ""), "version": body.get("version")})
+    return {"ok": True}
+
+
 # ------------------------------------------------------------------ журнал (аудит)
 
 
@@ -317,7 +324,8 @@ def health():
 
 @app.get("/")
 def index():
-    return FileResponse(STATIC / "index.html")
+    # без кэша: после обновления приложения телефон сразу получает новую страницу (скрипты — с версией в адресе)
+    return FileResponse(STATIC / "index.html", headers={"Cache-Control": "no-cache"})
 
 
 app.mount("/static", StaticFiles(directory=STATIC), name="static")

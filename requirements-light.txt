@@ -9,4 +9,6 @@ pymupdf>=1.24,<2
 numpy>=1.26,<3
 snowballstemmer>=2.2,<4
 PyStemmer>=2.2; python_version < "3.14"
+# run.py --https: самоподписанный сертификат (голосовой ввод с телефона в локальной сети)
+cryptography>=42
 pytest>=8

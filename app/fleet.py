@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import re
 from dataclasses import dataclass, field
 from functools import lru_cache
 
@@ -65,12 +66,25 @@ def normalize_plate(text: str) -> str:
     return t.translate(_LAT)
 
 
+_L = "авекмнорстухabekmhopctyx"
+_PLATE_IN_TEXT = re.compile(rf"(?<![а-яa-z])([{_L}])\s*(\d)\s*(\d)\s*(\d)\s*([{_L}])\s*([{_L}])\s*(\d{{2,3}})", re.I)
+_GARAGE_IN_TEXT = re.compile(r"(?:\bг|гаражн\w*(?:\s+номер)?)\s*[-№.]?\s*(\d{2,4})\b", re.I)
+
+
 def find_vehicle(text: str) -> Vehicle | None:
-    """Поиск ТС по госномеру или гаражному номеру (для выбора машины голосом/фото)."""
+    """Поиск ТС по госномеру или гаражному номеру, в том числе внутри фразы («проверь машину о263сн47»)."""
     q = normalize_plate(text)
     fleet = load_fleet()
     if q in fleet:
         return fleet[q]
+    m = _PLATE_IN_TEXT.search(text or "")
+    if m and normalize_plate("".join(m.groups())) in fleet:
+        return fleet[normalize_plate("".join(m.groups()))]
+    g = _GARAGE_IN_TEXT.search(text or "")
+    if g:
+        for v in fleet.values():
+            if re.sub(r"\D", "", v.garage_no) == g.group(1):
+                return v
     for v in fleet.values():
         if normalize_plate(v.garage_no) == q or q and q in v.vehicle_id:
             return v

@@ -545,25 +545,55 @@ $("#page-next").addEventListener("click", () => pageCtx && openPage(pageCtx.doc,
 
 function openSheet(sel) { $(sel).hidden = false; }
 function closeSheet(sel) { $(sel).hidden = true; }
-$$(".sheet").forEach((sh) => {
+$$(".sheet:not(.consent-sheet)").forEach((sh) => {
   sh.addEventListener("click", (e) => { if (e.target === sh || e.target.closest("[data-close]")) sh.hidden = true; });
 });
-document.addEventListener("keydown", (e) => { if (e.key === "Escape") $$(".sheet").forEach((s) => (s.hidden = true)); });
+document.addEventListener("keydown", (e) => { if (e.key === "Escape") $$(".sheet:not(.consent-sheet)").forEach((s) => (s.hidden = true)); });
 
 // ---------------------------------------------------------------- голосовой ввод
+// Руки в масле: одна кнопка — сказал — агент делает. «Проверь машину О263СН47» выбирает машину и запускает
+// диагностику; «Покажи результат» — диагностика; любой другой вопрос уходит агенту сам, без кнопки «Отправить».
 const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+const WANTS_DIAG = /(получ|покаж|запуст|дай|провер|сдела)\w*.{0,40}(результат|диагност|проверк)|^\s*(диагностик|результат)|провер\w*\s+(машин|автомобил|грузовик|двигател)/i;
+const HAS_VEHICLE = /[авекмнорстухabekmhopctyx]\s*\d\s*\d\s*\d|гаражн|\bг\s*-?\s*\d{2,4}/i;
+async function onVoice(text) {
+  text = (text || "").trim();
+  if (!text) return;
+  $("#chat-input").value = "";
+  let switched = false;
+  if (HAS_VEHICLE.test(text)) {
+    try {
+      const j = await api("/api/find_vehicle?q=" + encodeURIComponent(text));
+      if (j.vehicle_id && j.vehicle_id !== state.vehicle?.vehicle_id) { await selectVehicle(j.vehicle_id); switched = true; }
+    } catch { /* номер не распознан — дальше как обычный вопрос */ }
+  }
+  if (!state.vehicle) { addEl(`🎤 «${esc(text)}» — сначала выберите машину (скажите госномер или гаражный номер).`, "msg bot"); return; }
+  if (WANTS_DIAG.test(text)) { diagnose(); return; }
+  if (switched) { addEl(`🎤 Выбрана машина ${esc(state.vehicle.vehicle_id)} · ${esc(state.detail?.title || "")}. Скажите «покажи результат» или задайте вопрос.`, "msg bot"); return; }
+  send(text);
+}
 if (SR) {
   const mic = $("#btn-mic");
   mic.hidden = false;
-  let rec = null;
+  let rec = null, finalText = "";
   mic.addEventListener("click", () => {
     if (rec) { rec.stop(); return; }
     rec = new SR();
     rec.lang = "ru-RU";
     rec.interimResults = true;
-    rec.onresult = (e) => { $("#chat-input").value = [...e.results].map((r) => r[0].transcript).join(" "); };
-    rec.onend = () => { mic.classList.remove("rec"); rec = null; };
-    rec.onerror = () => { mic.classList.remove("rec"); rec = null; };
+    finalText = "";
+    rec.onresult = (e) => {
+      const all = [...e.results];
+      finalText = all.filter((r) => r.isFinal).map((r) => r[0].transcript).join(" ");
+      $("#chat-input").value = all.map((r) => r[0].transcript).join(" ");
+    };
+    rec.onend = () => { mic.classList.remove("rec"); rec = null; onVoice(finalText || $("#chat-input").value); };
+    rec.onerror = (e) => {
+      mic.classList.remove("rec");
+      if (e.error === "not-allowed" || e.error === "service-not-allowed") {
+        addEl("⚠️ Микрофон недоступен. Разрешите доступ к микрофону; с телефона голосовой ввод работает, если приложение открыто по https (run.py --https).", "msg bot");
+      }
+    };
     mic.classList.add("rec");
     rec.start();
   });
@@ -619,7 +649,7 @@ async function loadQuality() {
 }
 
 // ---------------------------------------------------------------- журнал (аудит)
-const KIND_RU = { diagnose: "🔧 Диагностика", question: "💬 Вопрос", ticket_sent: "📝 Заявка отправлена", inspection: "🔍 Осмотр", plate: "📷 Госномер" };
+const KIND_RU = { diagnose: "🔧 Диагностика", question: "💬 Вопрос", ticket_sent: "📝 Заявка отправлена", inspection: "🔍 Осмотр", plate: "📷 Госномер", consent: "✅ Согласие 152-ФЗ" };
 async function loadAudit() {
   let j;
   try { j = await api("/api/audit?limit=150"); } catch (e) { $("#audit-list").innerHTML = `⚠️ ${esc(e.message)}`; return; }
@@ -647,8 +677,26 @@ async function loadAudit() {
 }
 $("#audit-refresh").addEventListener("click", loadAudit);
 
+// ---------------------------------------------------------------- согласие 152-ФЗ
+function askConsent() {
+  return new Promise((resolve) => {
+    if (store.get("pd_consent", null)) return resolve();
+    const sh = $("#consent-sheet");
+    sh.hidden = false;
+    $("#consent-box").addEventListener("change", (e) => { $("#consent-ok").disabled = !e.target.checked; });
+    $("#consent-ok").addEventListener("click", () => {
+      const at = new Date().toISOString();
+      store.set("pd_consent", { at, version: 1 });
+      fetch("/api/consent", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ at, version: 1 }) }).catch(() => {});
+      sh.hidden = true;
+      resolve();
+    });
+  });
+}
+
 // ---------------------------------------------------------------- старт
 (async function init() {
+  await askConsent();
   try {
     await loadVehicles();
     const last = store.get("vehicle", null);

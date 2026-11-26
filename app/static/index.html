@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="theme-color" content="#0f2a4a">
   <title>Цифровой механик</title>
-  <link rel="stylesheet" href="/static/style.css?v=7">
+  <link rel="stylesheet" href="/static/style.css?v=8">
 </head>
 <body>
   <header class="top">
@@ -88,6 +88,26 @@
     </section>
   </main>
 
+  <!-- Согласие на обработку персональных данных (152-ФЗ) — при первом входе -->
+  <div class="sheet consent-sheet" id="consent-sheet" hidden>
+    <div class="sheet-body consent-body">
+      <h3>Обработка персональных данных</h3>
+      <p>Чтобы помогать с диагностикой и заявками, приложение обрабатывает:</p>
+      <ul>
+        <li>госномер и данные машины, результаты проверок, заявки на дефектовку;</li>
+        <li>ваши вопросы агенту и его ответы — хранятся в журнале на сервере предприятия для контроля качества;</li>
+        <li>фото госномера — только для распознавания номера, не сохраняется;</li>
+        <li>голосовой ввод — распознаётся средствами браузера; запись голоса приложение не хранит.</li>
+      </ul>
+      <p class="muted">Оператор данных — предприятие, эксплуатирующее автопарк. Согласие можно отозвать у оператора;
+        данные журнала удаляются по запросу.</p>
+      <label class="consent-check"><input type="checkbox" id="consent-box">
+        <span>Я согласен(на) на обработку персональных данных в соответствии с Федеральным законом
+        от 27.07.2006 № 152-ФЗ «О персональных данных»</span></label>
+      <button class="primary big" id="consent-ok" disabled>Продолжить</button>
+    </div>
+  </div>
+
   <!-- Выбор машины -->
   <div class="sheet" id="vehicle-sheet" hidden>
     <div class="sheet-body">
@@ -129,6 +149,6 @@
     </div>
   </template>
 
-  <script src="/static/app.js?v=7"></script>
+  <script src="/static/app.js?v=8"></script>
 </body>
 </html>

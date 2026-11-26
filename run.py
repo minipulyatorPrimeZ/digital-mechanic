@@ -34,10 +34,43 @@ def lan_ip() -> str:
         return "127.0.0.1"
 
 
+def self_signed_cert(ip: str) -> tuple[Path, Path]:
+    """Самоподписанный сертификат для https в локальной сети: браузер телефона даёт микрофон только по https."""
+    import datetime
+    import ipaddress
+
+    from cryptography import x509
+    from cryptography.hazmat.primitives import hashes, serialization
+    from cryptography.hazmat.primitives.asymmetric import rsa
+    from cryptography.x509.oid import NameOID
+
+    d = ROOT / "var" / "tls"
+    d.mkdir(parents=True, exist_ok=True)
+    cert, key = d / f"cert-{ip}.pem", d / f"key-{ip}.pem"
+    if cert.exists() and key.exists():
+        return cert, key
+    k = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+    name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "Цифровой механик (локальная сеть)")])
+    now = datetime.datetime.now(datetime.timezone.utc)
+    san = [x509.DNSName("localhost"), x509.IPAddress(ipaddress.ip_address("127.0.0.1"))]
+    if ip != "127.0.0.1":
+        san.append(x509.IPAddress(ipaddress.ip_address(ip)))
+    c = (x509.CertificateBuilder().subject_name(name).issuer_name(name).public_key(k.public_key())
+         .serial_number(x509.random_serial_number()).not_valid_before(now - datetime.timedelta(days=1))
+         .not_valid_after(now + datetime.timedelta(days=365))
+         .add_extension(x509.SubjectAlternativeName(san), critical=False).sign(k, hashes.SHA256()))
+    key.write_bytes(k.private_bytes(serialization.Encoding.PEM, serialization.PrivateFormat.TraditionalOpenSSL,
+                                    serialization.NoEncryption()))
+    cert.write_bytes(c.public_bytes(serialization.Encoding.PEM))
+    return cert, key
+
+
 def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--no-mocks", action="store_true", help="не запускать заглушки")
     ap.add_argument("--port", type=int, default=int(os.getenv("APP_PORT", "8000")))
+    ap.add_argument("--https", action="store_true",
+                    help="https с самоподписанным сертификатом — голосовой ввод с телефона в локальной сети")
     args = ap.parse_args()
     env = dict(os.environ, PYTHONUTF8="1")
     procs = []
@@ -49,11 +82,21 @@ def main() -> None:
             procs.append(subprocess.Popen([sys.executable, "-m", "uvicorn", mod, "--port", str(port),
                                            "--app-dir", str(MOCKS), "--log-level", "warning"], cwd=ROOT, env=env))
             print(f"запущен {mod.split('.')[0]} на http://127.0.0.1:{port}")
-    procs.append(subprocess.Popen([sys.executable, "-m", "uvicorn", "app.main:app", "--host", "0.0.0.0",
-                                   "--port", str(args.port)], cwd=ROOT, env=env))
+    app_cmd = [sys.executable, "-m", "uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", str(args.port)]
+    scheme, ip = "http", lan_ip()
+    if args.https:
+        try:
+            cert, key = self_signed_cert(ip)
+            app_cmd += ["--ssl-certfile", str(cert), "--ssl-keyfile", str(key)]
+            scheme = "https"
+        except ImportError:
+            print("Для --https нужен пакет cryptography: pip install cryptography. Запускаю по http.")
+    procs.append(subprocess.Popen(app_cmd, cwd=ROOT, env=env))
     time.sleep(2)
-    print(f"\nЦифровой механик: http://localhost:{args.port}   с телефона: http://{lan_ip()}:{args.port}\n"
-          f"Остановка — Ctrl+C\n")
+    print(f"\nЦифровой механик: {scheme}://localhost:{args.port}   с телефона: {scheme}://{ip}:{args.port}\n"
+          + ("Сертификат самоподписанный: в браузере телефона один раз нажмите «Дополнительно → Перейти на сайт».\n"
+             if scheme == "https" else "")
+          + "Остановка — Ctrl+C\n")
     try:
         while all(p.poll() is None for p in procs):
             time.sleep(0.5)
