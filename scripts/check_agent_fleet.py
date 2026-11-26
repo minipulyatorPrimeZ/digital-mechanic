@@ -26,6 +26,7 @@ def main() -> None:
     jobs = [(v, s) for v in load_fleet().values() for s in v.sessions if s["status"] == "anomaly"]
     if args.limit:
         jobs = jobs[: args.limit]
+    answers = []
     rows, agg = [], {"answers": 0, "refs": 0, "refs_bad": 0, "foreign": 0, "nums": 0, "nums_bad": 0, "lat": 0.0,
                      "errors": 0}
     for i, (v, s) in enumerate(jobs, 1):
@@ -44,6 +45,8 @@ def main() -> None:
             rows.append(f"| {v.vehicle_id} | {s['session_id']} | ОШИБКА {e} |")
             continue
         dt = time.time() - t0
+        answers.append(f"### {v.vehicle_id} {v.engine_model} {s['session_id']} {s['anomaly_type']}\n\n"
+                       f"{(final or {}).get('text', '')}\n")
         ver = (final or {}).get("verification") or {}
         refs = ver.get("refs", [])
         bad = [r for r in refs if r["status"] != "ok"]
@@ -68,6 +71,8 @@ def main() -> None:
            "| ТС | Двигатель | Проверка | Код | Применимость | Ссылки ок | Числа не найдены | Время |",
            "|---|---|---|---|---|---|---|---|", *rows]
     (ROOT / "reports" / "agent_fleet.md").write_text("\n".join(out), encoding="utf-8")
+    (ROOT / "reports" / "agent_fleet_answers.md").write_text(
+        "# Ответы агента по проверкам с отклонением\n\n" + "\n".join(answers), encoding="utf-8")
     sp = ROOT / "reports" / "summary.json"
     s_all = json.loads(sp.read_text(encoding="utf-8")) if sp.exists() else {}
     s_all["agent_fleet"] = summary
