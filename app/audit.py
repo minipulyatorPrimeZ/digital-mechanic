@@ -93,7 +93,9 @@ def recent(limit: int = 100, vehicle_id: str | None = None) -> list[dict]:
 
 def summary() -> dict:
     """Средние по журналу: время ответа, токены и стоимость хода и полного цикла по машине."""
-    turns = [t for t in _rows(limit=100000) if t["kind"] in ("diagnose", "question")]
+    all_rows = _rows(limit=100000)
+    fb = [t for t in all_rows if t["kind"] == "feedback" and isinstance(t["detail"], dict)]
+    turns = [t for t in all_rows if t["kind"] in ("diagnose", "question")]
     llm_turns = [t for t in turns if t["llm_calls"]]
     n = max(1, len(llm_turns))
     avg = lambda key: sum((t[key] or 0) for t in llm_turns) / n  # noqa: E731
@@ -109,6 +111,8 @@ def summary() -> dict:
         "avg_completion_tokens": round(avg("completion_tokens")), "avg_cost_usd": round(avg("cost_usd"), 5),
         "cycles": len(cycles), "avg_cycle_cost_usd": round(sum(cyc_cost) / max(1, len(cyc_cost)), 5),
         "price_in_per_1m": settings.price_in, "price_out_per_1m": settings.price_out,
+        "feedback_up": sum(t["detail"].get("rating") == "up" for t in fb),
+        "feedback_down": sum(t["detail"].get("rating") == "down" for t in fb),
     }
 
 

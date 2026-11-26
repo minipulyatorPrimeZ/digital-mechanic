@@ -299,6 +299,7 @@ function handleEvent(ev, turn) {
       turn.bubble.innerHTML = md(ev.text) + conflictsBlock(ev.conflicts) + sourcesBlock(ev.sources) + verifyBadge(ev.verification);
       bindRefs(turn.bubble);
       addGuideButton(turn.bubble, ev.text);
+      if (ev.verification) addFeedback(turn.bubble, ev.text);
       if (guide.active) guideHearAnswer(ev.text);
       turn.bubble = null; turn.text = ""; turn.steps = null;
       setSuggestions(ev.suggestions);
@@ -710,6 +711,22 @@ function extractSteps(text) {
   const pref = sections.find((s) => /провер|шаг|порядок|как |что делать/i.test(s.title));
   return (pref || sections.reduce((a, b) => (b.items.length > a.items.length ? b : a))).items;
 }
+function addFeedback(bubble, text) {
+  // оценка ответа механиком — в журнал (вкладка «Журнал»): по ней видно, где агент ошибается
+  const box = document.createElement("div");
+  box.className = "fb";
+  box.innerHTML = `<button type="button" title="Ответ помог">👍</button><button type="button" title="Ответ неверный или бесполезный">👎</button>`;
+  const sendFb = async (rating) => {
+    const comment = rating === "down" ? (prompt("Что не так в ответе? (необязательно)") || "") : "";
+    box.innerHTML = rating === "up" ? "Спасибо за оценку" : "Спасибо — разберём ответ по журналу";
+    fetch("/api/feedback", { method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ chat_id: state.chatId, vehicle_id: state.vehicle?.vehicle_id, session_id: state.sessionId, rating, comment, answer: text.slice(0, 300) }) }).catch(() => {});
+  };
+  const [up, down] = $$("button", box);
+  up.addEventListener("click", () => sendFb("up"));
+  down.addEventListener("click", () => sendFb("down"));
+  bubble.appendChild(box);
+}
 function addGuideButton(bubble, text) {
   const steps = extractSteps(text);
   if (steps.length < 2) return;
@@ -911,7 +928,7 @@ async function loadDocAudit() {
 }
 
 // ---------------------------------------------------------------- журнал (аудит)
-const KIND_RU = { diagnose: "🔧 Диагностика", question: "💬 Вопрос", ticket_sent: "📝 Заявка отправлена", inspection: "🔍 Осмотр", plate: "📷 Госномер", consent: "✅ Согласие 152-ФЗ" };
+const KIND_RU = { diagnose: "🔧 Диагностика", question: "💬 Вопрос", ticket_sent: "📝 Заявка отправлена", inspection: "🔍 Осмотр", plate: "📷 Госномер", consent: "✅ Согласие 152-ФЗ", feedback: "👍👎 Оценка ответа" };
 async function loadAudit() {
   let j;
   try { j = await api("/api/audit?limit=150"); } catch (e) { $("#audit-list").innerHTML = `⚠️ ${esc(e.message)}`; return; }
@@ -921,6 +938,7 @@ async function loadAudit() {
     [s.turns, "ходов диалога"], [s.avg_latency_s + " с", "среднее время ответа"],
     [Math.round((s.avg_prompt_tokens || 0) + (s.avg_completion_tokens || 0)), "токенов на ответ"],
     [usd(s.avg_cost_usd), "стоимость ответа"], [usd(s.avg_cycle_cost_usd), "цикл: проверка + вопросы + заявка"],
+    [`👍 ${s.feedback_up || 0} · 👎 ${s.feedback_down || 0}`, "оценки механиков"],
   ].map(([b, t]) => `<div><b>${esc(b)}</b><span>${esc(t)}</span></div>`).join("");
   $("#audit-list").innerHTML = j.rows.map((r) => {
     const t = new Date(r.ts).toLocaleString("ru-RU", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" });

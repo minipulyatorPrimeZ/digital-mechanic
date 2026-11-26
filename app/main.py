@@ -222,6 +222,18 @@ def kb_audit_md():
                     headers={"Content-Disposition": "attachment; filename=doc_audit.md"})
 
 
+@app.post("/api/feedback")
+def feedback(body: dict = Body(...)):
+    """Оценка ответа механиком (👍/👎 и комментарий) — в журнал: по ним видно, где агент ошибается."""
+    rating = str(body.get("rating") or "")
+    if rating not in ("up", "down"):
+        raise HTTPException(422, "rating: up или down")
+    audit.event("feedback", str(body.get("vehicle_id") or ""), body.get("session_id"),
+                {"rating": rating, "comment": str(body.get("comment") or "")[:500],
+                 "answer": str(body.get("answer") or "")[:300]}, body.get("chat_id"))
+    return {"ok": True}
+
+
 @app.post("/api/consent")
 def consent(body: dict = Body(default={})):
     """Отметка согласия на обработку персональных данных (152-ФЗ): когда и какая версия текста."""
