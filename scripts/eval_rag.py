@@ -77,6 +77,9 @@ def eval_agent(qs: list[dict], limit: int | None) -> tuple[list[str], dict]:
     from app.verify import parse_refs
 
     vehicles = {}
+    for v in load_fleet().values():  # машина двигателя, у которой последняя проверка — норма
+        if v.latest["status"] == "normal":
+            vehicles.setdefault(v.engine_model, v.vehicle_id)
     for v in load_fleet().values():
         vehicles.setdefault(v.engine_model, v.vehicle_id)
     rows, ok_val, ok_ref, ok_ref_any, ok_refuse, n_norm, n_ref, lat = [], 0, 0, 0, 0, 0, 0, []

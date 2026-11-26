@@ -6,5 +6,11 @@
   "mrr": 0.891,
   "n": 33,
   "mode": "hybrid"
+ },
+ "agent": {
+  "norm_value_ok": "31/33",
+  "norm_gold_page_cited": "31/33",
+  "refusals_ok": "6/6",
+  "avg_latency_s": 9.5
  }
 }

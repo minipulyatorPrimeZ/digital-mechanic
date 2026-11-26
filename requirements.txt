@@ -8,6 +8,8 @@ python-dotenv>=1.0,<2
 pymupdf>=1.24,<2
 numpy>=1.26,<3
 snowballstemmer>=2.2,<4
+# Быстрый стемминг (C-расширение); без него работает snowballstemmer, но индекс строится ~20 с вместо ~2 с
+PyStemmer>=2.2; python_version < "3.14"
 # Гибридный поиск: эмбеддинги bge-m3 и реранкер bge-reranker-v2-m3.
 # Без них приложение работает в режиме RETRIEVAL_MODE=bm25 (см. requirements-light.txt).
 sentence-transformers>=3.0,<7
