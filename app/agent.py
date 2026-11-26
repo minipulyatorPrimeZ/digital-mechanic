@@ -314,8 +314,10 @@ def _final_event(chat: ChatSession, text: str) -> dict:
         chat.messages[-1]["content"] = text
     a = chat.current_assessment()
     extra = set()
-    if a and a.score is not None:
-        extra |= {str(a.score), f"{a.score:.2f}", str(a.confidence), f"{(a.confidence or 0):.2f}"}
+    for s in chat.vehicle.sessions:  # оценки и уверенность из истории проверок машины — данные ML, не нормативы
+        for val in (s.get("anomaly_score"), s.get("confidence")):
+            if val is not None:
+                extra |= {str(val), f"{val:.2f}", f"{val:.2f}".rstrip("0").rstrip(".")}
     seen = set(chat.seen.keys())
     report = verify_answer(text, chat.engine, seen, extra)
     clean = strip_bad_refs(text, report)
