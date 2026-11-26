@@ -1,0 +1,9 @@
+{
+  "env": {
+    "HF_HOME": "D:\\AIKUZNICA\\.cache\\huggingface",
+    "TORCH_HOME": "D:\\AIKUZNICA\\.cache\\torch",
+    "TMPDIR": "D:\\AIKUZNICA\\.tmp",
+    "PIP_NO_CACHE_DIR": "1",
+    "PIP_REQUIRE_VIRTUALENV": "1"
+  }
+}
