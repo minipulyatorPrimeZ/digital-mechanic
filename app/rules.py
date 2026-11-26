@@ -87,6 +87,14 @@ def card_for(engine: str, code: str | None) -> dict | None:
 LEVEL = {"normal": "ok", "anomaly": "alert", "check_failed": "fail"}
 RANK = {"low": 0, "medium": 1, "high": 2}
 URGENCY_RU = {"low": "низкий", "medium": "средний", "high": "высокий"}
+# Значение приоритета для автопарка — как определил заказчик (чат трека, 26.11.2026)
+PRIORITY_ACTION = {
+    "high": "Приоритет высокий: дефектовка до выпуска в рейс (рекомендация системы).",
+    "medium": "Приоритет средний: дефектовка на ближайшем ТО, машина работает под наблюдением.",
+    "low": "Приоритет низкий: машина работает, узел проверяется при следующей проверке.",
+}
+# Пороги достоверности результата ML (показываются механику в карточке и описаны в README)
+CONF_LOW, CONF_MEDIUM = 0.60, 0.75
 
 RERECORD_TIPS = [
     (r"не\s+слыш|шум", "Уберите посторонний шум у поста (компрессор, соседние машины, открытые ворота), "
@@ -140,6 +148,7 @@ class Assessment:
     fleet_reason: str = ""
     risk: str = ""
     system: str = ""
+    recommendation: str = ""  # текст рекомендации на дефектовку, если заявку продукт не отправляет
 
     def to_dict(self) -> dict:
         d = asdict(self)
@@ -149,15 +158,17 @@ class Assessment:
 
 
 def _reliability(signal: str, conf: float | None) -> tuple[str, list[str]]:
+    """Достоверность: запись с помехами или уверенность ниже 0,60 — низкая (сначала осмотр, заявка после
+    подтверждения механиком); ниже 0,75 — средняя (приоритет не повышается за выраженность)."""
     notes = []
     if signal == "warning":
         notes.append("запись с помехами — уверенность модели снижена")
-    if conf is not None and conf < 0.6:
-        notes.append(f"низкая уверенность модели ({conf:.2f})")
+    if conf is not None and conf < CONF_LOW:
+        notes.append(f"низкая уверенность модели {conf:.2f} (порог {CONF_LOW:.2f})")
     if notes:
         return "low", notes
-    if conf is not None and conf < 0.75:
-        return "medium", [f"средняя уверенность модели ({conf:.2f})"]
+    if conf is not None and conf < CONF_MEDIUM:
+        return "medium", [f"средняя уверенность модели {conf:.2f} (порог высокой — {CONF_MEDIUM:.2f})"]
     return "high", ([f"запись хорошего качества, уверенность {conf:.2f}"] if conf is not None else [])
 
 
@@ -291,19 +302,20 @@ def assess(result: dict, vehicle: Vehicle, existing_ticket: dict | None = None,
         a.ticket_block = ("В руководствах на этот двигатель нет процедуры для такого типа неисправности — "
                           "заявку с работами и ссылками сформировать нельзя. Рекомендуется дефектовка.")
         a.fleet_category, a.fleet_reason = "attention", "тип отклонения не соответствует двигателю — перепроверить"
+        a.recommendation = defect_recommendation(a, vehicle)
         return a
 
     # приоритет: база по типу + повышение/запрет повышения
     base = info.get("severity", "medium")
     a.urgency = base
-    a.urgency_reasons = [f"тип «{a.title}»: базовый приоритет {URGENCY_RU[base]} — {a.risk}" if a.risk
-                         else f"тип «{a.title}»: базовый приоритет {URGENCY_RU[base]}"]
+    a.urgency_reasons = [f"тип «{a.title}»: базовый приоритет {URGENCY_RU[base]} (оценка системы, не из руководства: "
+                         f"{a.risk})" if a.risk else f"тип «{a.title}»: базовый приоритет {URGENCY_RU[base]}"]
     if a.reliability == "low":
         a.urgency_reasons.append("приоритет не повышается: " + "; ".join(a.reliability_notes)
                                  + " — сначала неисправность подтверждается осмотром узла на машине")
     else:
         bump = []
-        if a.score is not None and a.score >= 0.85 and (a.confidence or 0) >= 0.75:
+        if a.score is not None and a.score >= 0.85 and (a.confidence or 0) >= CONF_MEDIUM:
             bump.append(f"выраженное отклонение {a.score:.2f} при уверенности {a.confidence:.2f}")
         if a.trend.get("direction") == "rising":
             bump.append("оценка растёт от проверки к проверке")
@@ -313,19 +325,16 @@ def assess(result: dict, vehicle: Vehicle, existing_ticket: dict | None = None,
         elif bump:
             a.urgency_reasons.append("дополнительно: " + "; ".join(bump))
 
-    if a.urgency == "high" and a.reliability != "low" and base == "high":
-        # критичный тип (смазка, перегрев, тормоза/руль, цепь ГРМ) — карантин
-        a.actions = ["Не выпускать в рейс до дефектовки.", "Проверить узел по руководству — шаги ниже."]
-        a.fleet_category, a.fleet_reason = "quarantine", f"{a.code} {a.title}: критичный узел"
-    elif a.urgency == "high":
-        # заказчик: «высокий приоритет — машина не готова к выходу в рейс»; решение о выпуске — за механиком и ОТК
-        a.actions = ["Приоритет высокий: дефектовка в первую очередь — до неё машина не готова к выходу в рейс "
-                     "(решение о выпуске — за механиком и ОТК).",
-                     "Проверить узел по руководству — шаги ниже."]
-        a.fleet_category, a.fleet_reason = "attention", f"{a.code} {a.title}: приоритетная дефектовка"
+    # Что значит приоритет для автопарка (определение заказчика). Это рекомендация системы: запрет выпуска в рейс
+    # агент формулирует, только если он прямо написан в руководстве на двигатель машины (со ссылкой на страницу).
+    a.actions = [PRIORITY_ACTION[a.urgency], "Проверить узел по руководству — шаги ниже."]
+    if a.urgency == "high":
+        why = "критичный узел" if base == "high" else (
+            "оценка растёт" if a.trend.get("direction") == "rising" else "выраженное отклонение")
+        a.fleet_category, a.fleet_reason = "quarantine", f"{a.code} {a.title}: дефектовка до выпуска в рейс — {why}"
     else:
-        a.actions = ["Проверить узел по руководству — шаги ниже.", "Запланировать дефектовку."]
-        a.fleet_category, a.fleet_reason = "attention", f"{a.code} {a.title}"
+        a.fleet_category, a.fleet_reason = "attention", f"{a.code} {a.title}: " + (
+            "дефектовка на ближайшем ТО" if a.urgency == "medium" else "проверить при следующей проверке")
     a.can_ticket = True
     if a.reliability == "low":
         # Разъяснение заказчика: при низкой уверенности повторная запись не нужна — механик проверяет узел
@@ -344,20 +353,44 @@ def assess(result: dict, vehicle: Vehicle, existing_ticket: dict | None = None,
             a.inspection = insp
             a.reliability_notes.append(f"неисправность подтверждена осмотром механика {_fmt_date(insp.get('at'))}")
             a.actions.insert(0, "Осмотр подтвердил неисправность — оформите заявку на дефектовку.")
-            a.fleet_reason = f"{a.code} {a.title}: подтверждено осмотром"
+            a.fleet_reason += " — подтверждено осмотром"
         else:
             a.level = "warn"
             a.needs_inspection = True
             a.headline = f"Отклонение: {a.title} — подтвердите осмотром"
             a.actions = ["Уверенность модели снижена — повторная запись не нужна: проверьте узел на машине по шагам ниже."]
             if base == "high":
-                a.actions.append("До осмотра в рейс не выпускать: узел критичный.")
+                a.actions.append("Рекомендуется осмотр до выпуска в рейс: узел критичный.")
             a.actions.append("Подтвердилось — отметьте «Подтверждаю» и оформите заявку на дефектовку. "
                              "Не подтвердилось — машина возвращается в рейс.")
+            a.fleet_category = "attention"
             a.fleet_reason = f"{a.code} {a.title}: проверить осмотром — уверенность ML низкая"
     if existing_ticket:
         a.ticket_block = f"По этой проверке уже создана заявка {existing_ticket.get('ticket_id')}."
     return a
+
+
+def defect_recommendation(a: Assessment, vehicle: Vehicle) -> str:
+    """Текст рекомендации на дефектовку, когда заявку продукт не отправляет (в руководстве нет инструкции):
+    механик оформляет дефектовку вне продукта по порядку своего автопарка (разъяснение заказчика)."""
+    lines = [f"Рекомендация на дефектовку двигателя",
+             f"Машина: {vehicle.vehicle_id}, гаражный № {vehicle.garage_no}, {vehicle.title}; двигатель {vehicle.engine_model}.",
+             f"Проверка {a.session_id} от {_fmt_date(a.checked_at)}: ML-сервис сообщил отклонение {a.code} «{a.title}»"
+             + (f", anomaly_score {a.score:.2f}" if a.score is not None else "")
+             + (f", уверенность {a.confidence:.2f}" if a.confidence is not None else "")
+             + f", качество записи {a.signal_quality}.",
+             f"Признаки: {a.description or 'нет описания'}."]
+    from app.kb.manuals import load_manuals
+
+    ms = load_manuals()
+    why = re.sub(r"(стр\.\s*)?\b([a-z0-9]+_[a-z]+):(\d{1,4})\b",  # «стр. zmz5234_rk:8» → «ЗМЗ-5234 РР, стр. 8»
+                 lambda m: f"{ms[m.group(2)].short if m.group(2) in ms else m.group(2)}, стр. {m.group(3)}",
+                 a.applicability.get("why") or "").strip()
+    lines.append("Почему заявка не оформлена в системе: в руководствах на двигатель "
+                 f"{vehicle.engine_model} нет инструкции по этой неисправности" + (f" ({why.rstrip('.')})" if why else "") + ".")
+    lines.append("Рекомендуется: дефектовка двигателя специалистом по указанным признакам; сообщить оператору "
+                 "диагностики о несоответствии типа отклонения двигателю.")
+    return "\n".join(lines)
 
 
 def fault_title(code: str | None) -> str | None:

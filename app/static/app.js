@@ -377,11 +377,33 @@ function renderVerdict(ev) {
   $(".v-raw pre", node).textContent = JSON.stringify(ev.raw, null, 2);
   if (a.needs_inspection) $(".v-actions", node).after(inspectRow(a));
   else if (a.can_ticket && !ev.existing_ticket) $(".v-actions", node).after(ticketCta(a));
+  if (a.recommendation) $(".v-actions", node).after(recommendationBlock(a.recommendation));
   bindRefs(node);
   $(".speak", node).addEventListener("click", () => speak(`${a.headline}. ${a.actions.join(" ")}`));
   if (!("speechSynthesis" in window)) $(".speak", node).hidden = true;
   feed.appendChild(node);
   scrollDown();
+}
+// Заявку продукт не отправляет (в руководстве нет инструкции) — механик получает готовый текст рекомендации
+// и оформляет дефектовку по порядку своего автопарка (разъяснение заказчика)
+function recommendationBlock(text) {
+  const box = document.createElement("details");
+  box.className = "v-rec";
+  box.open = true;
+  box.innerHTML = `<summary>📋 Рекомендация на дефектовку — оформите по порядку автопарка</summary><pre></pre>
+    <button class="ghost small" data-copy>Скопировать текст</button>`;
+  $("pre", box).textContent = text;
+  $("[data-copy]", box).addEventListener("click", async (e) => {
+    try { await navigator.clipboard.writeText(text); }
+    catch {  // без https буфер обмена недоступен — копируем через выделение
+      const ta = document.createElement("textarea");
+      ta.value = text; document.body.appendChild(ta); ta.select();
+      try { document.execCommand("copy"); } catch { /* нет доступа */ }
+      ta.remove();
+    }
+    e.target.textContent = "✓ Скопировано";
+  });
+  return box;
 }
 function ticketCta(a) {
   const btn = document.createElement("button");
@@ -614,7 +636,7 @@ let fleetFilter = "all";
 async function loadFleet() {
   const f = await api("/api/fleet");
   const tiles = [
-    ["quarantine", f.counts.quarantine, "В карантине — не выпускать"],
+    ["quarantine", f.counts.quarantine, "Карантин — дефектовка до выпуска в рейс"],
     ["attention", f.counts.attention, "Требуют внимания"],
     ["ok", f.counts.ok, "Норма — готовы к работе"],
     ["tickets", f.tickets, "Заявок отправлено в ТОиР"],

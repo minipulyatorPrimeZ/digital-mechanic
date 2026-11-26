@@ -191,8 +191,10 @@ def tool_get_diagnosis(chat: ChatSession, session_id: str | None = None) -> tupl
     lines.append(f"Применимость к двигателю: {a.applicability.get('status')}. {why}"
                  + (" Источники: " + " ".join(f"[[{d}:{p}]]" for d, p in why_refs) if why_refs else ""))
     if a.applicability.get("status") == "absent":
-        lines.append("Тип неисправности не подходит к этому двигателю: процедур не приводи, заявку не предлагай, "
-                     "рекомендуй повторную запись и дефектовку специалистом.")
+        lines.append("Тип неисправности не подходит к этому двигателю: процедур не приводи, заявку не предлагай. "
+                     "Объясни, почему заявка не оформляется (в руководствах на этот двигатель нет инструкции), "
+                     "рекомендуй дефектовку специалистом. Механику уже показан готовый текст рекомендации на "
+                     "дефектовку с результатом проверки — по нему он оформляет дефектовку по порядку автопарка.")
         return "\n".join(lines), events
     lines.append(f"Приоритет (рассчитан кодом): {a.urgency}. Обоснование: {'; '.join(a.urgency_reasons)}.")
     lines.append("Действия системы: " + " ".join(a.actions))
@@ -344,6 +346,28 @@ def check_part_numbers(parts: list[str], pages: set) -> tuple[list[str], dict]:
     return out, {"found": found, "removed": removed}
 
 
+def _evidence_refs(chat: ChatSession, refs: list[dict]) -> tuple[list[dict], list[str]]:
+    keep, dropped = [], []
+    own = {m.id for m in manuals_for_engine(chat.engine)}
+    for r in refs:
+        doc = tickets.doc_by_manual_name(str(r.get("manual") or ""))
+        try:
+            page = int(r.get("page") or 0)
+        except (TypeError, ValueError):
+            page = 0
+        if not doc or not page or doc not in own:
+            keep.append(r)  # неизвестный документ или чужой двигатель — причину назовёт проверка черновика
+            continue
+        p = get_page(doc, page)
+        if p and p.kind == "toc":
+            dropped.append(f"{doc}:{page} — оглавление, а не процедура")
+        elif (doc, page) not in chat.seen:
+            dropped.append(f"{doc}:{page} — страница не найдена и не открыта в этом диалоге")
+        else:
+            keep.append(r)
+    return keep, dropped
+
+
 def tool_create_ticket(chat: ChatSession, conclusion: str, operations: list, spare_parts: list,
                        references: list, repeat: bool = False) -> tuple[str, list[dict]]:
     a = chat.current_assessment()
@@ -368,6 +392,15 @@ def tool_create_ticket(chat: ChatSession, conclusion: str, operations: list, spa
             return (f"По проверке {a.session_id} уже создана заявка {t['ticket_id']} ({t['sent_at'][:16]}). "
                     f"Сообщи механику номер; повторную заявку — только если он явно попросит.",
                     [{"type": "step", "tool": "create_ticket", "label": f"Заявка уже есть: {t['ticket_id']}"}])
+    if a is not None and a.can_ticket and not a.needs_inspection:
+        # доказательство для заявки — страница, найденная или открытая в этом диалоге (её текст агент видел и может
+        # привести дословно); оглавление доказательством не считается
+        refs, dropped = _evidence_refs(chat, refs)
+        if not refs and dropped:
+            return ("Ссылки заявки не подходят: " + "; ".join(dropped) + ". Нужна страница с процедурой проверки или "
+                    "ремонта этого узла, найденная в этом диалоге (search_manual / read_page)."), [
+                {"type": "step", "tool": "create_ticket", "label": "Проверка заявки: нет подходящих ссылок",
+                 "errors": dropped}]
     draft, errors = tickets.build_draft(vehicle=chat.vehicle, assessment=a, conclusion=conclusion,
                                         operations=ops, spare_parts=spare_parts or [], refs=refs)
     if errors:

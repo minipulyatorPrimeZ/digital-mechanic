@@ -43,6 +43,12 @@ def test_create_ticket_rejects_foreign_and_accepts_own(monkeypatch):
     text, events = agent.tool_create_ticket(chat, "Износ привода клапанов", ["Проверить зазоры"], [],
                                             [{"doc": "zmz409_rk", "page": 230}])
     assert "не прошёл проверку" in text and not any(e["type"] == "ticket_draft" for e in events)
+    # страница, которую агент не находил и не открывал в диалоге, доказательством для заявки не считается
+    text, events = agent.tool_create_ticket(chat, "Износ привода клапанов",
+                                            ["Проверить тепловые зазоры [[yamz236_re:33]]"], [], [])
+    assert "не найдена и не открыта" in text and not any(e["type"] == "ticket_draft" for e in events)
+    agent._mark_seen(chat, "yamz236_re", 33)
+    agent._mark_seen(chat, "yamz236_re", 34)
     text, events = agent.tool_create_ticket(chat, "Износ привода клапанов",
                                             ["Проверить тепловые зазоры [[yamz236_re:33]]"],
                                             ["Прокладка крышки головки [[yamz236_re:34]]"], [])
@@ -94,6 +100,7 @@ def test_ticket_only_after_inspection_for_low_confidence(monkeypatch):
     text, events = agent.tool_create_ticket(chat, "Неисправность генератора", ["Проверить генератор [[yamz236_re:40]]"],
                                             [], [])
     assert "осмотр" in text and not any(e["type"] == "ticket_draft" for e in events)
+    agent._mark_seen(chat, "yamz236_re", 40)
     text, events = agent.tool_record_inspection(chat, "confirmed", "ремень проскальзывает")
     assert any(e["type"] == "inspection" for e in events)
     assert not chat.current_assessment().needs_inspection
