@@ -12,7 +12,7 @@
   "norm_gold_page_cited": "38/38",
   "conflicts_ok": "4/4",
   "refusals_ok": "6/6",
-  "avg_latency_s": 12.4
+  "avg_latency_s": 15.1
  },
  "agent_fleet": {
   "answers": 69,
