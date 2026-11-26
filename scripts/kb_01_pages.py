@@ -65,20 +65,22 @@ def process(manual, force: bool) -> None:
         return
     doc = pymupdf.open(manual.path)
     assert doc.page_count == manual.pages, f"{manual.id}: {doc.page_count} стр. вместо {manual.pages}"
-    texts, covs = [], []
+    texts, covs, rotated = [], [], []
     for page in doc:
         texts.append(clean_page_text(page.get_text("text", sort=True)))
         covs.append(image_coverage(page))
+        rotated.append(bool(page.rotation))
     bp = boilerplate_lines(texts)
     tmp = dst.with_suffix(".tmp")
     n_ocr = 0
     with tmp.open("w", encoding="utf-8") as f:
         for i, (t, cov) in enumerate(zip(texts, covs)):
             body = strip_boilerplate(t, bp)
-            need_ocr = len(body) < 30 or (len(body) < 200 and cov > 0.25)
+            # повёрнутая страница (таблицы характеристик) — текстовый слой рассыпан по столбцам: нужен OCR вместо него
+            need_ocr = len(body) < 30 or (len(body) < 200 and cov > 0.25) or rotated[i]
             n_ocr += need_ocr
             rec = {"doc": manual.id, "page": i + 1, "text": t, "body": body, "chars": len(body),
-                   "img_cov": round(cov, 3), "need_ocr": need_ocr}
+                   "img_cov": round(cov, 3), "need_ocr": need_ocr, "rotated": rotated[i]}
             f.write(json.dumps(rec, ensure_ascii=False) + "\n")
     tmp.replace(dst)
     print(f"[ok] {manual.id}: {doc.page_count} стр., колонтитулов {len(bp)}, кандидатов на OCR {n_ocr}")

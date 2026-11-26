@@ -64,7 +64,9 @@ def load_pages() -> dict[tuple[str, int], Page]:
             ocr_file = settings.kb_dir / "ocr" / m.id / f"{rec['page']}.json"
             if ocr_file.exists():
                 o = json.loads(ocr_file.read_text(encoding="utf-8"))["text"]
-                if rec.get("need_ocr"):
+                if rec.get("rotated"):  # повёрнутая таблица: текстовый слой рассыпан — только распознанный текст
+                    text = o
+                elif rec.get("need_ocr"):
                     text = (text + "\n" + o).strip() if len(text) >= 30 else o
                 else:  # таблица с текстовым слоем, где потеряны символы: добавляем распознанную копию
                     text = text + "\n\n[Та же страница, распознанная по изображению]\n" + o

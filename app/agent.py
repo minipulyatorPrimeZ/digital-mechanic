@@ -211,6 +211,11 @@ def tool_get_diagnosis(chat: ChatSession, session_id: str | None = None) -> tupl
         for r in card.get("refs", []):
             if r.get("doc") in {m.id for m in manuals_for_engine(v.engine_model)}:
                 _mark_seen(chat, r["doc"], int(r["page"]), r.get("section", ""))
+    if chat.turn_question and not chat.turn_question.startswith("Получить результат диагностики"):
+        # результат запросила модель, отвечая на вопрос механика: нужен ответ на вопрос, а не разбор проверки
+        lines.append(f"\nМеханик спросил: «{chat.turn_question[:300]}». Ответь именно на этот вопрос — по страницам "
+                     f"руководства (найди нужное search_manual, если ниже его нет). Полный разбор проверки не пиши: "
+                     f"вердикт и шаги механик уже видит в карточке.")
     query = f"{a.title}: {a.description}. Причины, проверка, регулировка, устранение неисправности."
     hits = get_retriever().search(query, v.engine_model, k=5)
     lines.append("\n" + _fmt_hits(chat, hits, "Страницы руководства по признакам"))
