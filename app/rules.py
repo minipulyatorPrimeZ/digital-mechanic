@@ -307,9 +307,14 @@ def assess(result: dict, vehicle: Vehicle, existing_ticket: dict | None = None) 
         elif bump:
             a.urgency_reasons.append("дополнительно: " + "; ".join(bump))
 
-    if a.urgency == "high" and a.reliability != "low":
+    if a.urgency == "high" and a.reliability != "low" and base == "high":
+        # критичный тип (смазка, перегрев, тормоза/руль, цепь ГРМ) — карантин
         a.actions = ["Не выпускать в рейс до дефектовки.", "Проверить узел по руководству — шаги ниже."]
-        a.fleet_category, a.fleet_reason = "quarantine", f"{a.code} {a.title}: высокий приоритет"
+        a.fleet_category, a.fleet_reason = "quarantine", f"{a.code} {a.title}: критичный узел"
+    elif a.urgency == "high":
+        a.actions = ["Дефектовка в первую очередь: отклонение выраженное или растёт.",
+                     "Проверить узел по руководству — шаги ниже."]
+        a.fleet_category, a.fleet_reason = "attention", f"{a.code} {a.title}: приоритетная дефектовка"
     else:
         a.actions = ["Проверить узел по руководству — шаги ниже.", "Запланировать дефектовку."]
         a.fleet_category, a.fleet_reason = "attention", f"{a.code} {a.title}"

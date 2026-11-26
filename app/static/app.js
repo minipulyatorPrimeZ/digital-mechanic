@@ -57,6 +57,34 @@ function renderVehicleList(q) {
 $("#pick-vehicle").addEventListener("click", () => { openSheet("#vehicle-sheet"); $("#veh-search").value = ""; renderVehicleList(""); setTimeout(() => $("#veh-search").focus(), 50); });
 $("#veh-search").addEventListener("input", (e) => renderVehicleList(e.target.value));
 
+// Фото госномера → машина из парка (шаг 1 бизнес-процесса), механик подтверждает выбор
+$("#plate-photo").addEventListener("change", async (e) => {
+  const file = e.target.files[0];
+  e.target.value = "";
+  if (!file) return;
+  const box = $("#plate-result");
+  box.hidden = false;
+  box.innerHTML = `<span class="spinner"></span> Распознаю госномер…`;
+  try {
+    const r = await fetch("/api/recognize_plate", { method: "POST", body: file });
+    const j = await r.json();
+    if (j.error) throw new Error(j.error);
+    const v = state.vehicles.find((x) => x.vehicle_id === j.vehicle_id);
+    if (v) {
+      box.innerHTML = `<div class="pr-row"><span>Распознан номер <span class="plate-num">${esc(j.plate)}</span></span></div>
+        <div style="margin:6px 0">${esc(v.vehicle_id)} · ${esc(v.garage_no)} · ${esc(v.title)} · ${esc(v.engine_model)}</div>
+        <div class="pr-row"><button class="primary" style="padding:10px 14px" data-ok>Да, это эта машина</button><button class="ghost" data-no>Нет</button></div>`;
+      $("[data-ok]", box).addEventListener("click", () => { box.hidden = true; closeSheet("#vehicle-sheet"); selectVehicle(v.vehicle_id); });
+      $("[data-no]", box).addEventListener("click", () => { box.hidden = true; });
+    } else {
+      const c = (j.candidates || []).join(", ");
+      box.innerHTML = `Номер «${esc(j.plate || "не прочитан")}» в парке не найден.${c ? " Похожие: " + esc(c) : ""} Выберите машину из списка.`;
+    }
+  } catch (err) {
+    box.innerHTML = `⚠️ ${esc(err.message)}`;
+  }
+});
+
 async function selectVehicle(id, sessionId) {
   const d = await api("/api/vehicle/" + encodeURIComponent(id));
   state.detail = d;
@@ -467,7 +495,7 @@ async function loadFleet() {
       <span class="bar ${r.category}"></span>
       <span><b>${esc(r.vehicle_id)}</b> <span class="muted">· ${esc(r.garage_no)} · ${esc(r.title)}</span>
         <small>${esc(r.engine_model)} · ${esc(r.session_id)} от ${esc(r.date)}</small>
-        <div class="reason">${r.category === "quarantine" ? "🔴" : r.category === "attention" ? "🟡" : "🟢"} ${esc(r.reason)}${r.urgency ? ` · приоритет ${URG_RU[r.urgency]}` : ""}</div>
+        <div class="reason">${r.category === "quarantine" ? "🔴" : r.category === "attention" ? "🟡" : "🟢"} ${esc(r.reason)}${r.urgency && r.category !== "quarantine" ? ` · приоритет ${URG_RU[r.urgency]}` : ""}${r.reliability === "low" ? " · нужна перезапись" : ""}</div>
         ${r.trend ? `<small>${esc(r.trend)}</small>` : ""}
         ${r.ticket ? `<span class="tkt">заявка ${esc(r.ticket)}</span>` : ""}
       </span>

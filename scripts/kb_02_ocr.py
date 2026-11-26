@@ -51,9 +51,18 @@ def ocr_page(manual, page_no: int, out_dir: Path) -> tuple[str, int, int, float]
 def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--workers", type=int, default=8)
+    ap.add_argument("--pages", default="", help="распознать и страницы с текстовым слоем: doc:page,doc:page "
+                                                "(таблицы, где в текстовом слое потеряны символы, например ±)")
     args = ap.parse_args()
     jobs = []
-    for m in load_manuals().values():
+    manuals = load_manuals()
+    for spec in filter(None, args.pages.split(",")):
+        doc, page = spec.split(":")
+        out_dir = settings.kb_dir / "ocr" / doc
+        out_dir.mkdir(parents=True, exist_ok=True)
+        if not (out_dir / f"{page}.json").exists():
+            jobs.append((manuals[doc], int(page), out_dir))
+    for m in ([] if args.pages else load_manuals().values()):
         pages_file = settings.kb_dir / "pages" / f"{m.id}.jsonl"
         out_dir = settings.kb_dir / "ocr" / m.id
         out_dir.mkdir(parents=True, exist_ok=True)

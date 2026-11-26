@@ -78,8 +78,10 @@
     <div class="sheet-body">
       <div class="sheet-head">
         <input id="veh-search" type="search" placeholder="Госномер, гаражный №, модель…">
+        <label class="ghost photo-btn" title="Сфотографировать госномер">📷<input id="plate-photo" type="file" accept="image/*" capture="environment" hidden></label>
         <button class="ghost" data-close>✕</button>
       </div>
+      <div id="plate-result" class="plate-result" hidden></div>
       <div id="veh-list" class="veh-list"></div>
     </div>
   </div>

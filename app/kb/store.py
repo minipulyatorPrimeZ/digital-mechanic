@@ -39,9 +39,12 @@ def load_pages() -> dict[tuple[str, int], Page]:
         for rec in _read_jsonl(settings.kb_dir / "pages" / f"{m.id}.jsonl"):
             text, ocr = rec["body"], False
             ocr_file = settings.kb_dir / "ocr" / m.id / f"{rec['page']}.json"
-            if rec.get("need_ocr") and ocr_file.exists():
+            if ocr_file.exists():
                 o = json.loads(ocr_file.read_text(encoding="utf-8"))["text"]
-                text = (text + "\n" + o).strip() if len(text) >= 30 else o
+                if rec.get("need_ocr"):
+                    text = (text + "\n" + o).strip() if len(text) >= 30 else o
+                else:  # таблица с текстовым слоем, где потеряны символы: добавляем распознанную копию
+                    text = text + "\n\n[Та же страница, распознанная по изображению]\n" + o
                 ocr = True
             meta = metas.get(rec["page"], {})
             if meta.get("missing") or meta.get("error"):

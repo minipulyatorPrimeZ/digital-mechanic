@@ -11,7 +11,8 @@ import threading
 from pathlib import Path
 
 import pymupdf
-from fastapi import Body, FastAPI, HTTPException, Query
+from fastapi import Body, FastAPI, HTTPException, Query, Request
+from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import FileResponse, JSONResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 
@@ -59,7 +60,7 @@ def vehicles():
     for v in load_fleet().values():
         a = _latest_assessment(v)
         out.append({**v.card(), "latest_session": v.latest["session_id"], "latest": {
-            "status": a["status"], "code": a["code"], "title": a["title"], "score": a["score"],
+            "status": a["status"], "code": a["code"], "fault": a["title"], "score": a["score"],
             "category": a["fleet_category"], "reason": a["fleet_reason"], "urgency": a["urgency"],
             "date": a["checked_at_ru"], "ticket": a["ticket"]},
             "sessions": [s["session_id"] for s in v.sessions]})
@@ -91,7 +92,7 @@ def fleet():
         order = {"quarantine": 0, "attention": 1, "ok": 2}[a["fleet_category"]]
         urg = {"high": 0, "medium": 1, "low": 2, None: 3}[a["urgency"]]
         rows.append({**v.card(), "session_id": a["session_id"], "date": a["checked_at_ru"], "status": a["status"],
-                     "code": a["code"], "title": a["title"], "score": a["score"], "confidence": a["confidence"],
+                     "code": a["code"], "fault": a["title"], "score": a["score"], "confidence": a["confidence"],
                      "category": a["fleet_category"], "reason": a["fleet_reason"], "urgency": a["urgency"],
                      "reliability": a["reliability"], "trend": a["trend"]["text"], "ticket": a["ticket"],
                      "spark": [p["score"] for p in a["trend"]["points"]],
@@ -105,6 +106,21 @@ def fleet():
 def find(q: str):
     v = find_vehicle(q)
     return {"vehicle_id": v.vehicle_id if v else None}
+
+
+@app.post("/api/recognize_plate")
+async def recognize_plate(request: Request):
+    """Фото госномера → машина из парка (механик подтверждает выбор в интерфейсе)."""
+    from app import plates
+
+    data = await request.body()
+    if not data or len(data) > 15 * 1024 * 1024:
+        raise HTTPException(400, "Нужно фото до 15 МБ")
+    try:
+        return await run_in_threadpool(plates.recognize, data)
+    except Exception as e:
+        log.exception("plate")
+        return JSONResponse({"error": f"Не удалось распознать номер: {e}"}, status_code=502)
 
 
 # ------------------------------------------------------------------ чат (SSE)
