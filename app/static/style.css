@@ -239,6 +239,12 @@ main { flex: 1; width: 100%; max-width: 820px; margin: 0 auto; display: flex; fl
 #consent-ok { width: 100%; }
 #consent-ok:disabled { opacity: .5; }
 
+/* титры автопилота демонстрации (?demo=1) */
+.demo-cap { position: fixed; left: 50%; bottom: 92px; transform: translateX(-50%) translateY(20px); z-index: 80; opacity: 0;
+  max-width: min(92vw, 760px); background: rgba(10, 20, 35, .92); color: #fff; padding: 10px 16px; border-radius: 12px;
+  font-size: 1.02rem; line-height: 1.35; text-align: center; box-shadow: 0 6px 24px rgba(0,0,0,.35); transition: all .35s; pointer-events: none; }
+.demo-cap.on { opacity: 1; transform: translateX(-50%) translateY(0); }
+
 /* «Веди меня» */
 .guide-btn { margin-top: 8px; }
 .guide { position: fixed; inset: 0; z-index: 60; background: var(--bg); display: flex; flex-direction: column; gap: 10px;
