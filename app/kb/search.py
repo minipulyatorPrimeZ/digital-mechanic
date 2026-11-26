@@ -137,7 +137,7 @@ class Retriever:
             self.search("проверка давления масла", "ЯМЗ-536", k=1)
 
     # --- поиск ---
-    def search(self, query: str, engine: str, k: int = 6, n_pages: int = 24) -> list[Hit]:
+    def search(self, query: str, engine: str, k: int = 6, n_pages: int = 40) -> list[Hit]:
         allowed = {m.id for m in manuals_for_engine(engine)}
         if not allowed or not query.strip():
             return []
@@ -171,24 +171,24 @@ class Retriever:
         if not top_pages:
             return []
 
-        # лучший фрагмент страницы для показа и реранкера
+        # фрагменты страниц-кандидатов: лучший по смыслу и лучший по словам (таблица может быть в другом фрагменте)
         bm_map = dict(zip(cand.tolist(), bm.tolist()))
-        passages = []
+        passages, page_chunks = [], {}
         for key in top_pages:
             ids = [i for i in cand[(self.u_doc[cand] == key[0]) & (self.u_page[cand] == key[1])]]
             chunks = [i for i in ids if self.u_is_chunk[i]] or ids
-
-            def unit_rank(i):
-                return (dense.get(i, 0.0) if dense else 0.0) + 0.02 * bm_map.get(i, 0.0)
-
-            best = max(chunks, key=unit_rank)
-            passages.append(best)
+            by_dense = max(chunks, key=lambda i: (dense.get(i, 0.0) if dense else 0.0) + 0.02 * bm_map.get(i, 0.0))
+            by_bm = max(chunks, key=lambda i: bm_map.get(i, 0.0))
+            page_chunks[key] = list(dict.fromkeys([by_dense, by_bm]))
+            passages.append(by_dense)
 
         if self.mode == "hybrid" and settings.rerank and not self._rerank_failed:
-            pairs = []
-            for ui in passages:
-                u = self.units[ui]
-                pairs.append((query, (u["section"] + "\n" if u["section"] else "") + u["text"][:1500]))
+            pairs, owners = [], []
+            for key in top_pages:
+                for ui in page_chunks[key]:
+                    u = self.units[ui]
+                    pairs.append((query, (u["section"] + "\n" if u["section"] else "") + u["text"][:1500]))
+                    owners.append((key, ui))
             try:
                 with _lock:
                     raw = np.asarray(self.reranker().predict(pairs, batch_size=16, show_progress_bar=False),
@@ -199,11 +199,14 @@ class Retriever:
                 raw = None
             if raw is not None:
                 probs = raw if (raw.min() >= 0 and raw.max() <= 1) else 1 / (1 + np.exp(-raw))
-                order = np.argsort(-probs)
+                best: dict[tuple, tuple[float, int]] = {}
+                for (key, ui), pr in zip(owners, probs.tolist()):
+                    if key not in best or pr > best[key][0]:
+                        best[key] = (pr, ui)
                 hits = []
-                for j in order[:k]:
-                    u = self.units[passages[j]]
-                    hits.append(Hit(u["doc"], u["page"], u["section"], u["text"], float(probs[j]), "rerank"))
+                for key, (pr, ui) in sorted(best.items(), key=lambda kv: -kv[1][0])[:k]:
+                    u = self.units[ui]
+                    hits.append(Hit(u["doc"], u["page"], u["section"], u["text"], float(pr), "rerank"))
                 return hits
 
         hits = []

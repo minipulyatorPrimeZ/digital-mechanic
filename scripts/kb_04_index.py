@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import sys
 import time
 from pathlib import Path
@@ -64,7 +65,10 @@ def build_units() -> list[dict]:
                 units.append({"uid": f"{doc}:{page}:c{i}", "type": "chunk", "doc": doc, "page": page,
                               "section": head, "text": c,
                               "search": flat(f"{head}. {c}" if head else c)})
-        card = " ".join(x for x in [head, p.summary, " ".join(p.questions), ", ".join(map(str, p.keywords))] if x)
+        norms = "; ".join(f"{n.get('param', '')} {n.get('value', '')} {n.get('unit', '')}".strip()
+                          for n in (p.norms or []) if isinstance(n, dict))
+        card = " ".join(x for x in [head, p.summary, " ".join(p.questions), ", ".join(map(str, p.keywords)),
+                                    ("Нормативы: " + norms) if norms else ""] if x)
         if card.strip():
             units.append({"uid": f"{doc}:{page}:card", "type": "card", "doc": doc, "page": page,
                           "section": head, "text": card, "search": flat(card)})
@@ -92,8 +96,11 @@ def embed(units: list[dict]) -> np.ndarray:
         if u["h"] in old:
             emb[i] = old[u["h"]]
     if todo:
+        from app.kb.search import Retriever
+
         device = "cuda" if torch.cuda.is_available() and settings.emb_device != "cpu" else "cpu"
         model = SentenceTransformer(settings.emb_model, device=device,
+                                    local_files_only=Retriever._cached(settings.emb_model),
                                     model_kwargs={"torch_dtype": torch.float16} if device == "cuda" else {})
         model.max_seq_length = 512
         t0 = time.time()
@@ -132,3 +139,5 @@ def main() -> None:
 
 if __name__ == "__main__":
     main()
+    sys.stdout.flush()
+    os._exit(0)  # фоновые потоки torch/HF иногда не дают процессу завершиться на Windows

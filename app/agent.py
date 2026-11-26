@@ -181,7 +181,7 @@ def tool_get_diagnosis(chat: ChatSession, session_id: str | None = None) -> tupl
 
 
 def tool_search(chat: ChatSession, query: str) -> tuple[str, list[dict]]:
-    hits = get_retriever().search(query, chat.engine, k=6)
+    hits = get_retriever().search(query, chat.engine, k=8)
     ev = [{"type": "step", "tool": "search_manual", "label": f"Поиск в руководстве: «{query}»",
            "pages": [h.to_dict() for h in hits]}]
     return _fmt_hits(chat, hits, f"Результаты поиска по руководствам {chat.engine} («{query}»)"), ev

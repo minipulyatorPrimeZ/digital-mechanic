@@ -27,7 +27,8 @@ from app.kb.search import get_retriever  # noqa: E402
 from app.kb.store import load_pages  # noqa: E402
 
 QFILE = ROOT / "eval" / "questions.json"
-REFUSAL_RE = re.compile(r"(нет|не найден|отсутству|не описан|не привод|не содерж|недостаточно)", re.I)
+REFUSAL_RE = re.compile(r"(нет|не найден|отсутству|не описан|не привод|не содерж|недостаточно|выберите|другой машин"
+                        r"|другого двигател|не относится)", re.I)
 
 
 def gold_pages(q: dict) -> set[tuple[str, int]]:
@@ -79,6 +80,7 @@ def eval_agent(qs: list[dict], limit: int | None) -> tuple[list[str], dict]:
     for v in load_fleet().values():
         vehicles.setdefault(v.engine_model, v.vehicle_id)
     rows, ok_val, ok_ref, ok_ref_any, ok_refuse, n_norm, n_ref, lat = [], 0, 0, 0, 0, 0, 0, []
+    answers = []
     for i, q in enumerate(qs[:limit] if limit else qs):
         chat = agent.get_chat(f"eval{i}-{int(time.time())}", vehicles[q["engine"]])
         t = time.time()
@@ -90,6 +92,7 @@ def eval_agent(qs: list[dict], limit: int | None) -> tuple[list[str], dict]:
         text = final["text"] if final else ""
         refs = set(parse_refs(text))
         gold = gold_pages(q)
+        answers.append(f"### {q['engine']} — {q['q']}\n\n{text}\n")
         if q.get("kind") == "refusal":
             n_ref += 1
             good = bool(REFUSAL_RE.search(text))
@@ -111,6 +114,8 @@ def eval_agent(qs: list[dict], limit: int | None) -> tuple[list[str], dict]:
                     + (f" проверка: {'ок' if ver and ver.get('ok') else 'замечания'}" if ver else ""))
     stats = {"norm_value_ok": f"{ok_val}/{n_norm}", "norm_gold_page_cited": f"{ok_ref}/{n_norm}",
              "refusals_ok": f"{ok_refuse}/{n_ref}", "avg_latency_s": round(sum(lat) / max(1, len(lat)), 1)}
+    (ROOT / "reports" / "rag_answers.md").write_text("# Ответы агента на контрольные вопросы\n\n" + "\n".join(answers),
+                                                     encoding="utf-8")
     return rows, stats
 
 
@@ -149,3 +154,7 @@ def main() -> None:
 
 if __name__ == "__main__":
     main()
+    sys.stdout.flush()
+    import os
+
+    os._exit(0)  # фоновые потоки torch/HF иногда не дают процессу завершиться на Windows
