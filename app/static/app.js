@@ -9,7 +9,9 @@ const store = {
   set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch { /* приватный режим */ } },
 };
 
-const state = { vehicles: [], vehicle: null, detail: null, sessionId: null, chatId: null, busy: false, manuals: {} };
+const state = { vehicles: [], vehicle: null, detail: null, sessionId: null, chatId: null, busy: false, manuals: {},
+  style: store.get("style", { detail: "normal", lang: "ru" }) };
+const SR_LANG = { ru: "ru-RU", uz: "uz-UZ", tg: "tg-TJ", kk: "kk-KZ", ky: "ky-KG", hi: "hi-IN" };
 const CAT = { quarantine: "Карантин", attention: "Требует внимания", ok: "Норма" };
 const STATUS_RU = { normal: "норма", anomaly: "отклонение", check_failed: "сбой записи" };
 const URG_RU = { high: "высокий", medium: "средний", low: "низкий" };
@@ -203,7 +205,7 @@ async function postChat(body) {
   try {
     const r = await fetch("/api/chat", {
       method: "POST", headers: { "Content-Type": "application/json" }, signal: state.abort.signal,
-      body: JSON.stringify({ chat_id: state.chatId, vehicle_id: state.vehicle.vehicle_id, ...body }),
+      body: JSON.stringify({ chat_id: state.chatId, vehicle_id: state.vehicle.vehicle_id, style: state.style, ...body }),
     });
     if (!r.ok) throw new Error(await r.text());
     const reader = r.body.getReader();
@@ -587,7 +589,7 @@ if (SR) {
   mic.addEventListener("click", () => {
     if (rec) { rec.stop(); return; }
     rec = new SR();
-    rec.lang = "ru-RU";
+    rec.lang = SR_LANG[state.style.lang] || "ru-RU";
     rec.interimResults = true;
     finalText = "";
     rec.onresult = (e) => {
@@ -650,8 +652,11 @@ async function loadQuality() {
     if (q.fleet) items.push(`проверок парка обработано: <b>${q.fleet.sessions}</b>, нарушений правил: <b>${q.fleet.violations}</b>`,
       `инъекций в данных ML перехвачено: <b>${q.fleet.injections}</b>; типов, не подходящих к двигателю: <b>${q.fleet.absent}</b>`,
       `черновиков заявок прошло схему ТОиР: <b>${q.fleet.tickets_accepted ?? q.fleet.tickets_schema_ok}</b>`);
-    if (q.agent) items.push(`ответы по руководствам: верное значение <b>${q.agent.norm_value_ok}</b>, верная страница <b>${q.agent.norm_gold_page_cited}</b>, отказ вне базы <b>${q.agent.refusals_ok}</b>`);
-    if (q.retrieval) items.push(`поиск: верная страница первой — <b>${Math.round(q.retrieval["hit@1"] * 100)}%</b>, в первой тройке — <b>${Math.round(q.retrieval["hit@3"] * 100)}%</b>`);
+    if (q.agent) items.push(`ответы по руководствам: верное значение <b>${q.agent.norm_value_ok}</b>, верная страница <b>${q.agent.norm_gold_page_cited}</b>${q.agent.conflicts_ok ? `, противоречия показаны с обеих сторон <b>${q.agent.conflicts_ok}</b>` : ""}, отказ вне базы <b>${q.agent.refusals_ok}</b>`);
+    if (q.retrieval) items.push(`поиск: верная страница первой — <b>${Math.round(q.retrieval["hit@1"] * 100)}%</b>, в первой тройке — <b>${Math.round(q.retrieval["hit@3"] * 100)}%</b>, в пятёрке — <b>${Math.round(q.retrieval["hit@5"] * 100)}%</b>`);
+    if (q.agent_fleet) items.push(`агент по всем проверкам с отклонением (${q.agent_fleet.answers}): ссылки <b>${q.agent_fleet.refs_ok}</b>, на чужой двигатель <b>${q.agent_fleet.foreign_engine_refs}</b>, числа сверены со страницами <b>${q.agent_fleet.numbers_ok}</b>`);
+    if (q.kb) items.push(`в руководствах найдено противоречий: <b>${q.kb.conflicts}</b> (агент показывает обе формулировки); схем затяжки переписано с рисунков: <b>${q.kb.figures}</b>`);
+    if (q.cost && q.cost.cycle) items.push(`стоимость полного цикла по машине: <b>$${q.cost.cycle.cost_usd}</b> ≈ ${q.cost.cycle.cost_rub} ₽ (прайс DeepSeek, оценка сверху)`);
     $("#quality").innerHTML = items.length ? `<details><summary>🛡 Автоматические проверки качества</summary><ul>${items.map((x) => `<li>${x}</li>`).join("")}</ul></details>` : "";
   } catch { /* нет отчёта — не показываем */ }
 }
@@ -684,6 +689,25 @@ async function loadAudit() {
   $$("#audit-list .a-row").forEach((d) => bindRefs(d));
 }
 $("#audit-refresh").addEventListener("click", loadAudit);
+
+// ---------------------------------------------------------------- как отвечать (подробность и язык)
+function renderStyle() {
+  $$("#style-sheet .seg").forEach((seg) => {
+    $$("button", seg).forEach((b) => b.classList.toggle("on", state.style[seg.dataset.key] === b.dataset.v));
+  });
+  const custom = state.style.detail !== "normal" || state.style.lang !== "ru";
+  $("#btn-style").classList.toggle("custom", custom);
+  $("#btn-style").textContent = state.style.lang !== "ru" ? "⚙️ " + state.style.lang.toUpperCase() : "⚙️";
+}
+$("#btn-style").addEventListener("click", () => { renderStyle(); openSheet("#style-sheet"); });
+$$("#style-sheet .seg").forEach((seg) => seg.addEventListener("click", (e) => {
+  const b = e.target.closest("button");
+  if (!b) return;
+  state.style = { ...state.style, [seg.dataset.key]: b.dataset.v };
+  store.set("style", state.style);
+  renderStyle();
+}));
+renderStyle();
 
 // ---------------------------------------------------------------- согласие 152-ФЗ
 function askConsent() {

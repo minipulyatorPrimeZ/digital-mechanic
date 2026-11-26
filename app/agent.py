@@ -20,7 +20,7 @@ from app.kb.conflicts import Conflict, conflicts_for
 from app.kb.manuals import load_manuals, manuals_for_engine
 from app.kb.search import get_retriever
 from app.kb.store import figure_text, get_page
-from app.prompts import TOOLS, system_prompt
+from app.prompts import TOOLS, style_block, system_prompt
 from app.rules import Assessment, assess, card_for
 from app.verify import strip_bad_refs, verify_answer
 
@@ -47,6 +47,7 @@ class ChatSession:
     raw_results: dict = field(default_factory=dict)     # session_id -> ответ /diagnose (для пересчёта после осмотра)
     turn_conflicts: dict = field(default_factory=dict)  # противоречия в руководствах, найденные за этот ход
     turn_question: str = ""
+    style: dict = field(default_factory=lambda: {"detail": "normal", "lang": "ru"})
     lock: threading.Lock = field(default_factory=threading.Lock)
     created: float = field(default_factory=time.time)
 
@@ -63,7 +64,7 @@ class ChatSession:
 CHATS: dict[str, ChatSession] = {}
 
 
-def get_chat(chat_id: str, vehicle_id: str, session_id: str | None = None) -> ChatSession:
+def get_chat(chat_id: str, vehicle_id: str, session_id: str | None = None, style: dict | None = None) -> ChatSession:
     v = get_vehicle(vehicle_id)
     if v is None:
         raise KeyError(vehicle_id)
@@ -74,6 +75,11 @@ def get_chat(chat_id: str, vehicle_id: str, session_id: str | None = None) -> Ch
         CHATS[chat_id] = chat
     if session_id:
         chat.session_id = session_id
+    if style is not None:  # подробность и язык ответа можно менять по ходу диалога
+        st = {"detail": str(style.get("detail") or "normal"), "lang": str(style.get("lang") or "ru")}
+        if st != chat.style:
+            chat.style = st
+            chat.messages[0] = {"role": "system", "content": system_prompt(v) + style_block(**st)}
     return chat
 
 
@@ -598,6 +604,9 @@ def _run_turn(chat, user_text, forced_tool, note) -> Iterator[dict]:
                 "[Система] Найденного достаточно. Ответь механику сейчас по найденным страницам, без вызова "
                 "инструментов. Если нужного норматива на найденных страницах нет — так и скажи.")}]
             kw["tool_choice"] = "none"
+        reminder = _style_reminder(chat)
+        if reminder:  # напоминание в конце диалога: модель иначе отвечает на языке вопроса и руководств
+            msgs = msgs + [{"role": "user", "content": reminder}]
         text_parts, final, muted = [], None, False
         try:
             for ev in llm.stream(msgs, tools=TOOLS, temperature=0.2, **kw):
@@ -651,6 +660,21 @@ def _run_turn(chat, user_text, forced_tool, note) -> Iterator[dict]:
             yield {"type": "message_done", "text": text, "verification": None, "sources": [],
                    "suggestions": []}
             return
+
+
+def _style_reminder(chat: ChatSession) -> str:
+    from app.prompts import LANGS
+
+    parts = []
+    if chat.style.get("lang", "ru") != "ru" and chat.style.get("lang") in LANGS:
+        parts.append(f"ответ механику — на языке: {LANGS[chat.style['lang']]} (ссылки [[id:страница]], числа и единицы "
+                     f"не меняй)")
+    if chat.style.get("detail") == "novice":
+        parts.append("механик начинающий — объясняй простыми словами, в шагах: что сделать, чем и на что обратить "
+                     "внимание")
+    elif chat.style.get("detail") == "short":
+        parts.append("механик опытный — только суть: нормативы, шаги, ссылки")
+    return ("[Система] Если отвечаешь механику текстом: " + "; ".join(parts) + ".") if parts else ""
 
 
 def _deterministic_reply(a: Assessment) -> str:

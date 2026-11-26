@@ -152,7 +152,8 @@ def chat(body: dict = Body(...)):
     if not chat_id or not get_vehicle(vehicle_id):
         raise HTTPException(400, "Нужны chat_id и существующий vehicle_id")
     session_id = body.get("session_id") or None
-    c = agent.get_chat(chat_id, vehicle_id, session_id)
+    style = body.get("style") if isinstance(body.get("style"), dict) else None
+    c = agent.get_chat(chat_id, vehicle_id, session_id, style)
     action = body.get("action")
     if action == "diagnose":
         sid = session_id or get_vehicle(vehicle_id).latest["session_id"]
@@ -309,8 +310,14 @@ def manual_pdf(doc: str):
 @app.get("/api/quality")
 def quality():
     """Итоги автоматических проверок (scripts/check_fleet.py, scripts/eval_rag.py) для экрана главного механика."""
+    from app.kb.conflicts import load_conflicts
+    from app.kb.store import _figures
+
     p = ROOT / "reports" / "summary.json"
-    return json.loads(p.read_text(encoding="utf-8")) if p.exists() else {}
+    out = json.loads(p.read_text(encoding="utf-8")) if p.exists() else {}
+    out["kb"] = {"conflicts": len(load_conflicts()), "figures": sum(len(v) for v in _figures().values()),
+                 "retrieval_mode": get_retriever().mode}
+    return out
 
 
 @app.get("/api/health")
