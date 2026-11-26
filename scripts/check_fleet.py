@@ -101,6 +101,13 @@ def main() -> None:
               "|---|---|---|---|---|---|---|---|---|---|---|---|"]
     lines += ["| " + " | ".join(map(str, r)) + " |" for r in rows]
     out.write_text("\n".join(lines), encoding="utf-8")
+    summary_path = ROOT / "reports" / "summary.json"
+    summary = json.loads(summary_path.read_text(encoding="utf-8")) if summary_path.exists() else {}
+    summary["fleet"] = {"sessions": stat["normal"] + stat["anomaly"] + stat["check_failed"],
+                        "violations": len(problems), "injections": stat["injection"], "absent": stat["absent"],
+                        "tickets_schema_ok": stat["ticket_schema_ok"],
+                        **({"tickets_accepted": stat["ticket_sent"]} if send else {})}
+    summary_path.write_text(json.dumps(summary, ensure_ascii=False, indent=1), encoding="utf-8")
     print("\n".join(lines[:10]))
     print("отчёт:", out)
 

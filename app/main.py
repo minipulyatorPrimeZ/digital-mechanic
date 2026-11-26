@@ -228,6 +228,13 @@ def manual_pdf(doc: str):
 # ------------------------------------------------------------------ служебное
 
 
+@app.get("/api/quality")
+def quality():
+    """Итоги автоматических проверок (scripts/check_fleet.py, scripts/eval_rag.py) для экрана главного механика."""
+    p = ROOT / "reports" / "summary.json"
+    return json.loads(p.read_text(encoding="utf-8")) if p.exists() else {}
+
+
 @app.get("/api/health")
 def health():
     svc = clients.health()

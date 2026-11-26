@@ -36,10 +36,19 @@ def _cache_key(payload: dict) -> str:
     return hashlib.sha256(json.dumps(payload, ensure_ascii=False, sort_keys=True).encode("utf-8")).hexdigest()
 
 
-def _extra(ch: LLMChannel, kw: dict) -> dict:
+def _extra(ch: LLMChannel, kw: dict, model: str | None = None) -> dict:
+    """Параметры рассуждений. По умолчанию для агента рассуждения выключены (LLM_THINKING=off): ответ на ~3 с быстрее."""
     kw = dict(kw)
+    thinking = kw.pop("thinking", settings.llm_thinking)
     effort = kw.pop("reasoning_effort", settings.llm_reasoning_effort)
-    if effort and "deepseek" in ch.model.lower():
+    model = (model or ch.model).lower()
+    if "deepseek" not in model or "vision" in model:
+        return kw
+    if thinking in (False, "off", "0", "false"):
+        extra = dict(kw.get("extra_body") or {})
+        extra.setdefault("thinking", {"type": "disabled"})
+        kw["extra_body"] = extra
+    elif effort:
         kw["reasoning_effort"] = effort
     return kw
 
@@ -60,7 +69,7 @@ def complete(messages: list[dict], *, model: str | None = None, tools: list | No
         for attempt in range(retries + 1):
             try:
                 t0 = time.time()
-                args = {"model": m, "messages": messages, **_extra(ch, kw)}
+                args = {"model": m, "messages": messages, **_extra(ch, kw, m)}
                 if tools:
                     args["tools"] = tools
                 r = _client(ch).chat.completions.create(**args)
@@ -100,7 +109,7 @@ def stream(messages: list[dict], *, tools: list | None = None, model: str | None
         m = model or ch.model
         started = False
         try:
-            args = {"model": m, "messages": messages, "stream": True, **_extra(ch, kw)}
+            args = {"model": m, "messages": messages, "stream": True, **_extra(ch, kw, m)}
             if tools:
                 args["tools"] = tools
             t0 = time.time()

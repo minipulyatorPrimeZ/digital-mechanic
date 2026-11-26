@@ -48,6 +48,7 @@ class Settings:
         os.getenv("LLM_FALLBACK_MODEL", ""), "fallback"))
     llm_timeout: float = float(os.getenv("LLM_TIMEOUT", "60"))
     llm_reasoning_effort: str = os.getenv("LLM_REASONING_EFFORT", "low")
+    llm_thinking: str = os.getenv("LLM_THINKING", "off")
 
     fleet_data_path: Path = _path(os.getenv("FLEET_DATA_PATH", ""), "mocks/neurodvs/data/vehicles.json")
     fault_types_path: Path = _path(os.getenv("FAULT_TYPES_PATH", ""), "mocks/neurodvs/data/fault_types.json")

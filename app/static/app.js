@@ -539,11 +539,25 @@ async function loadFleet() {
       </span>
       <span class="side">${sparkSVG(r.spark.map((s, i) => ({ score: s, status: s == null ? "check_failed" : (s >= 0.5 ? "anomaly" : "normal") })), 84, 28, { r: 2.5, sw: 1.5, pad: 4 })}</span>
     </button>`).join("");
+  loadQuality();
   $$("#fleet-list .f-row").forEach((b) => b.addEventListener("click", async () => {
     showView("mech");
     await selectVehicle(b.dataset.id, b.dataset.s);
     $("#history-panel").hidden = false;
   }));
+}
+
+async function loadQuality() {
+  try {
+    const q = await api("/api/quality");
+    const items = [];
+    if (q.fleet) items.push(`проверок парка обработано: <b>${q.fleet.sessions}</b>, нарушений правил: <b>${q.fleet.violations}</b>`,
+      `инъекций в данных ML перехвачено: <b>${q.fleet.injections}</b>; типов, не подходящих к двигателю: <b>${q.fleet.absent}</b>`,
+      `черновиков заявок прошло схему ТОиР: <b>${q.fleet.tickets_accepted ?? q.fleet.tickets_schema_ok}</b>`);
+    if (q.agent) items.push(`ответы по руководствам: верное значение <b>${q.agent.norm_value_ok}</b>, верная страница <b>${q.agent.norm_gold_page_cited}</b>, отказ вне базы <b>${q.agent.refusals_ok}</b>`);
+    if (q.retrieval) items.push(`поиск: верная страница первой — <b>${Math.round(q.retrieval["hit@1"] * 100)}%</b>, в первой тройке — <b>${Math.round(q.retrieval["hit@3"] * 100)}%</b>`);
+    $("#quality").innerHTML = items.length ? `<details><summary>🛡 Автоматические проверки качества</summary><ul>${items.map((x) => `<li>${x}</li>`).join("")}</ul></details>` : "";
+  } catch { /* нет отчёта — не показываем */ }
 }
 
 // ---------------------------------------------------------------- старт

@@ -121,19 +121,29 @@ def main() -> None:
     args = ap.parse_args()
     qs = json.loads(QFILE.read_text(encoding="utf-8"))
     out = ["# Оценка RAG", "", f"Вопросов: {len(qs)}. Режим поиска: {get_retriever().mode}.", ""]
+    eval_retrieval_stats, agent_stats = {}, {}
     if args.retrieval:
         rows, st = eval_retrieval(qs)
+        eval_retrieval_stats = st
         print("retrieval:", st)
         out += ["## Поиск страницы", "", f"`{json.dumps(st, ensure_ascii=False)}`", "",
                 "| Двигатель | Вопрос | Ранг верной страницы | Топ-3 |", "|---|---|---|---|", *rows, ""]
     if args.agent is not None:
         rows, st = eval_agent(qs, args.agent or None)
+        agent_stats = st
         print("agent:", st)
         out += ["## Ответы агента", "", f"`{json.dumps(st, ensure_ascii=False)}`", "",
                 "| Двигатель | Вопрос | Результат | Ссылки | Время |", "|---|---|---|---|---|", *rows, ""]
     p = ROOT / "reports" / "rag_eval.md"
     p.parent.mkdir(exist_ok=True)
     p.write_text("\n".join(out), encoding="utf-8")
+    sp = ROOT / "reports" / "summary.json"
+    summary = json.loads(sp.read_text(encoding="utf-8")) if sp.exists() else {}
+    if args.retrieval:
+        summary["retrieval"] = {**eval_retrieval_stats, "mode": get_retriever().mode}
+    if args.agent is not None:
+        summary["agent"] = agent_stats
+    sp.write_text(json.dumps(summary, ensure_ascii=False, indent=1), encoding="utf-8")
     print("отчёт:", p)
 
 
