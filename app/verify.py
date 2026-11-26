@@ -27,7 +27,11 @@ def parse_refs(text: str) -> list[tuple[str, int]]:
     return out
 
 
+_ABBR_NUM = re.compile(r"(?i)\b(стр|с|рис|табл|п|гл|разд|см)\.\s+(?=\d)")
+
+
 def _sentences(text: str) -> list[str]:
+    text = _ABBR_NUM.sub(lambda m: m.group(1) + ".", text)  # «стр. 31» — не конец предложения
     parts = re.split(r"(?<=[.!?])\s+|\n+", text)
     return [p for p in parts if p.strip()]
 

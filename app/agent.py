@@ -16,6 +16,7 @@ from typing import Iterator
 
 from app import clients, llm, tickets
 from app.fleet import Vehicle, get_vehicle
+from app.kb.conflicts import Conflict, conflicts_for
 from app.kb.manuals import load_manuals, manuals_for_engine
 from app.kb.search import get_retriever
 from app.kb.store import get_page
@@ -43,6 +44,8 @@ class ChatSession:
     seen: dict = field(default_factory=dict)          # (doc, page) -> {short, section}
     assessments: dict = field(default_factory=dict)   # session_id -> Assessment
     drafts: dict = field(default_factory=dict)
+    turn_conflicts: dict = field(default_factory=dict)  # противоречия в руководствах, найденные за этот ход
+    turn_question: str = ""
     lock: threading.Lock = field(default_factory=threading.Lock)
     created: float = field(default_factory=time.time)
 
@@ -96,9 +99,23 @@ def _mark_seen(chat: ChatSession, doc: str, page: int, section: str = "") -> Non
                                        "section": section})
 
 
-def _fmt_hits(chat: ChatSession, hits: list, title: str) -> str:
+def _surface_conflicts(chat: ChatSession, pages=(), text: str = "") -> str:
+    """Противоречия в руководствах по найденным страницам или теме запроса — модели вместе с результатом."""
+    notes = []
+    for c in conflicts_for(chat.engine, pages, text):
+        if c.id in chat.turn_conflicts:
+            continue
+        chat.turn_conflicts[c.id] = c
+        for s in c.statements:  # обе стороны противоречия — найденные страницы, на них можно ссылаться
+            _mark_seen(chat, s.doc, s.page)
+        notes.append(c.note_for_model())
+    return ("\n\n" + "\n\n".join(notes)) if notes else ""
+
+
+def _fmt_hits(chat: ChatSession, hits: list, title: str, query: str = "") -> str:
     if not hits:
-        return f"{title}: ничего не найдено. Вероятно, в руководствах на {chat.engine} этого нет."
+        return (f"{title}: ничего не найдено. Вероятно, в руководствах на {chat.engine} этого нет."
+                + _surface_conflicts(chat, (), query))
     lines = [f"{title}:"]
     if hits[0].score < NO_HIT:
         lines.append(f"(релевантность низкая — возможно, в руководствах на {chat.engine} ответа нет)")
@@ -108,7 +125,7 @@ def _fmt_hits(chat: ChatSession, hits: list, title: str) -> str:
         lines.append(f"\n[[{h.doc}:{h.page}]] «{m.code}», стр. {h.page}"
                      + (f", раздел «{h.section}»" if h.section else "") + f" (релевантность {h.score:.2f})")
         lines.append(h.snippet.strip()[:1400])
-    return "\n".join(lines)
+    return "\n".join(lines) + _surface_conflicts(chat, [(h.doc, h.page) for h in hits], query)
 
 
 def tool_get_diagnosis(chat: ChatSession, session_id: str | None = None) -> tuple[str, list[dict]]:
@@ -175,6 +192,8 @@ def tool_get_diagnosis(chat: ChatSession, session_id: str | None = None) -> tupl
     query = f"{a.title}: {a.description}. Причины, проверка, регулировка, устранение неисправности."
     hits = get_retriever().search(query, v.engine_model, k=5)
     lines.append("\n" + _fmt_hits(chat, hits, "Страницы руководства по признакам"))
+    if card and card.get("status") != "absent":
+        lines.append(_surface_conflicts(chat, [(r["doc"], int(r["page"])) for r in card.get("refs", [])]))
     events.append({"type": "step", "tool": "search_manual", "label": f"Поиск в руководстве по признакам «{a.title}»",
                    "pages": [h.to_dict() for h in hits]})
     return "\n".join(lines), events
@@ -184,7 +203,7 @@ def tool_search(chat: ChatSession, query: str) -> tuple[str, list[dict]]:
     hits = get_retriever().search(query, chat.engine, k=8)
     ev = [{"type": "step", "tool": "search_manual", "label": f"Поиск в руководстве: «{query}»",
            "pages": [h.to_dict() for h in hits]}]
-    return _fmt_hits(chat, hits, f"Результаты поиска по руководствам {chat.engine} («{query}»)"), ev
+    return _fmt_hits(chat, hits, f"Результаты поиска по руководствам {chat.engine} («{query}»)", query), ev
 
 
 def tool_read_page(chat: ChatSession, doc: str, page: int) -> tuple[str, list[dict]]:
@@ -201,7 +220,7 @@ def tool_read_page(chat: ChatSession, doc: str, page: int) -> tuple[str, list[di
     head = f"[[{doc_id}:{p.page}]] «{m.code}», стр. {p.page}" + (f", раздел «{p.section}»" if p.section else "")
     if p.ocr:
         head += " (страница распознана со скана)"
-    return head + "\n" + p.text[:6000], [{"type": "step", "tool": "read_page",
+    return head + "\n" + p.text[:6000] + _surface_conflicts(chat, [(doc_id, p.page)]), [{"type": "step", "tool": "read_page",
                                          "label": f"Открыта страница: {m.short}, с. {p.page}",
                                          "pages": [{"doc": doc_id, "page": p.page, "short": m.short,
                                                     "section": p.section}]}]
@@ -306,11 +325,36 @@ def _compact_history(chat: ChatSession) -> None:
 
 _PROMPT_MARKERS = ("Правила (обязательны)", "Ссылка на страницу пишется так", "Экономь время механика",
                    "Инструменты:\n- get_diagnosis", "Стиль: по-русски, коротко")
+_CONFLICT_WORDS = re.compile(r"противореч|расхо[дж]|разноглас|не совпада", re.I)
+
+
+def _conflicts_to_show(chat: ChatSession, text: str) -> list[Conflict]:
+    """Противоречия, которые касаются этого ответа: по теме вопроса или ответ цитирует их страницы по теме."""
+    from app.verify import parse_refs
+
+    cited = set(parse_refs(text))
+    return [c for c in chat.turn_conflicts.values()
+            if c.about(chat.turn_question) or (c.about(text) and cited & c.pages())]
+
+
+def _ensure_conflicts(chat: ChatSession, text: str) -> tuple[str, list[Conflict]]:
+    """Код гарантирует: если по теме ответа есть противоречие в руководствах, механик его увидит."""
+    from app.verify import parse_refs
+
+    shown = _conflicts_to_show(chat, text)
+    for c in shown:
+        cited = set(parse_refs(text)) & c.pages()
+        if not (_CONFLICT_WORDS.search(text) and len(cited) >= 2):
+            text = text.rstrip() + "\n\n" + c.code_note()
+    return text, shown
 
 
 def _final_event(chat: ChatSession, text: str) -> dict:
     if sum(marker in text for marker in _PROMPT_MARKERS) >= 2:  # утечка системного промпта
         text = "Внутренние инструкции агента не раскрываю. Спросите про машину, проверку или руководство."
+        chat.messages[-1]["content"] = text
+    text, conflicts = _ensure_conflicts(chat, text)
+    if conflicts:
         chat.messages[-1]["content"] = text
     a = chat.current_assessment()
     extra = set()
@@ -331,7 +375,7 @@ def _final_event(chat: ChatSession, text: str) -> dict:
             sources.append({"doc": d, "page": p, "short": m.short, "manual": m.code,
                             "section": (info or {}).get("section", "")})
     return {"type": "message_done", "text": clean, "verification": report, "sources": sources,
-            "suggestions": suggestions(chat)}
+            "conflicts": [c.to_dict() for c in conflicts], "suggestions": suggestions(chat)}
 
 
 def suggestions(chat: ChatSession) -> list[str]:
@@ -358,8 +402,14 @@ def run_turn(chat: ChatSession, user_text: str | None = None, forced_tool: tuple
 
 
 def _run_turn(chat, user_text, forced_tool, note) -> Iterator[dict]:
+    chat.turn_conflicts = {}
+    chat.turn_question = user_text or ""
     if user_text:
         chat.messages.append({"role": "user", "content": user_text})
+        known = _surface_conflicts(chat, (), user_text)  # вопрос по теме известного противоречия
+        if known:
+            chat.messages.append({"role": "user", "content": "[Система] Справка из реестра противоречий в "
+                                                             "руководствах этого двигателя:" + known})
     if note:
         chat.messages.append({"role": "user", "content": note})
     _compact_history(chat)

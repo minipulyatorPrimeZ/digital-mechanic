@@ -293,7 +293,7 @@ function handleEvent(ev, turn) {
     case "message_done": {
       finishSteps(turn);
       if (!turn.bubble) turn.bubble = addEl("", "msg bot");
-      turn.bubble.innerHTML = md(ev.text) + sourcesBlock(ev.sources) + verifyBadge(ev.verification);
+      turn.bubble.innerHTML = md(ev.text) + conflictsBlock(ev.conflicts) + sourcesBlock(ev.sources) + verifyBadge(ev.verification);
       bindRefs(turn.bubble);
       turn.bubble = null; turn.text = ""; turn.steps = null;
       setSuggestions(ev.suggestions);
@@ -307,6 +307,13 @@ function handleEvent(ev, turn) {
   }
 }
 
+function conflictsBlock(list) {
+  // противоречие в руководствах: обе формулировки с цитатами, безопасный вариант, совет уточнить
+  return (list || []).map((c) => `<details class="conflict"><summary>⚠ Противоречие в руководствах: ${esc(c.topic.toLowerCase())}</summary>
+    <ul>${c.statements.map((s) => `<li>${refChip(s.doc, s.page, s.hl, s.short)} «${esc(s.quote)}»</li>`).join("")}</ul>
+    ${c.safe_rule ? `<div class="safe">✅ До уточнения: <b>${esc(c.safe_rule)}</b>${c.status === "confirmed" ? " — согласовано заказчиком" : ""}.</div>` : ""}
+    <div class="muted">Агент не выбирает одну формулировку как бесспорную. Уточните у специалиста или производителя для вашей модификации двигателя.</div></details>`).join("");
+}
 function sourcesBlock(sources) {
   if (!sources || !sources.length) return "";
   const items = sources.map((s) => `<li>${refChip(s.doc, s.page, "", s.short)} <span class="muted">${esc(s.manual)}${s.section ? " — " + esc(s.section) : ""}</span></li>`).join("");
