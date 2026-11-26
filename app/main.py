@@ -307,6 +307,48 @@ def page_png(doc: str, page: int, hl: str = Query(default=""), dpi: int = Query(
     return FileResponse(cache, media_type="image/png", headers={"Cache-Control": "max-age=3600"})
 
 
+@app.get("/api/page/{doc}/{page}/crop.png")
+def page_crop(doc: str, page: int, hl: str = Query(default="")):
+    """Вырезка страницы вокруг подсвеченного значения — показывается прямо под ответом агента, без открытия страницы."""
+    m = load_manuals().get(doc)
+    if not m or not (1 <= page <= m.pages) or not m.path.exists():
+        raise HTTPException(404, "Нет такой страницы")
+    terms = [t for t in hl.split("|") if sum(ch.isdigit() for ch in t) >= 2 or len(t.strip()) >= 4][:6]
+    if not terms:
+        raise HTTPException(404, "Нечего подсвечивать")
+    key = hashlib.sha1(f"crop|{doc}|{page}|{'|'.join(terms)}".encode()).hexdigest()[:16]
+    cache = settings.var_dir / "pages" / f"crop_{doc}_{page}_{key}.png"
+    if not cache.exists():
+        pdf = pymupdf.open(m.path)
+        pg = pdf[page - 1]
+        if pg.rotation:  # повёрнутые таблицы: координаты текстового слоя не совпадают с картинкой
+            raise HTTPException(404, "Вырезка недоступна")
+        found = []
+        for t in terms:
+            for var in _variants(t):
+                rects = pg.search_for(var)
+                if rects:
+                    found = rects[:3]
+                    break
+            if found:
+                break
+        if not found:
+            raise HTTPException(404, "Значение на странице не найдено")
+        for r in found:
+            annot = pg.add_highlight_annot(r)
+            annot.set_colors(stroke=(1.0, 0.82, 0.1))
+            annot.update()
+        box = pymupdf.Rect(found[0])
+        for r in found[1:]:
+            box |= r
+        page_rect = pg.rect
+        clip = pymupdf.Rect(page_rect.x0 + 18, max(page_rect.y0, box.y0 - 70), page_rect.x1 - 18,
+                            min(page_rect.y1, box.y1 + 70))
+        cache.parent.mkdir(parents=True, exist_ok=True)
+        pg.get_pixmap(dpi=130, clip=clip).save(cache)
+    return FileResponse(cache, media_type="image/png", headers={"Cache-Control": "max-age=3600"})
+
+
 def _text_page_png(doc: str, page: int, terms: list[str], out: Path) -> None:
     import html as _html
 

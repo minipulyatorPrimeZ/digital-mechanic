@@ -304,6 +304,7 @@ function handleEvent(ev, turn) {
       finishSteps(turn);
       if (!turn.bubble) turn.bubble = addEl("", "msg bot");
       turn.bubble.innerHTML = md(ev.text) + conflictsBlock(ev.conflicts) + sourcesBlock(ev.sources) + verifyBadge(ev.verification);
+      addCrops(turn.bubble);
       bindRefs(turn.bubble);
       addGuideButton(turn.bubble, ev.text);
       if (ev.verification) addFeedback(turn.bubble, ev.text);
@@ -730,6 +731,29 @@ function extractSteps(text) {
   if (!sections.length) return [];
   const pref = sections.find((s) => /провер|шаг|порядок|как |что делать/i.test(s.title));
   return (pref || sections.reduce((a, b) => (b.items.length > a.items.length ? b : a))).items;
+}
+// Вырезки страниц с подсвеченными значениями — прямо под ответом: каждую цифру видно на странице руководства
+function addCrops(bubble) {
+  const seen = new Set(), items = [];
+  for (const b of $$(".ref", bubble)) {
+    const key = `${b.dataset.doc}:${b.dataset.page}`;
+    if (!b.dataset.hl || seen.has(key) || b.closest(".sources, .conflict")) continue;
+    seen.add(key);
+    items.push(b);
+    if (items.length >= 2) break;
+  }
+  if (!items.length) return;
+  const box = document.createElement("div");
+  box.className = "crops";
+  box.innerHTML = items.map((b) => `<figure data-doc="${esc(b.dataset.doc)}" data-page="${esc(b.dataset.page)}" data-hl="${esc(b.dataset.hl)}">
+    <img loading="lazy" alt="Фрагмент страницы руководства" src="/api/page/${encodeURIComponent(b.dataset.doc)}/${encodeURIComponent(b.dataset.page)}/crop.png?hl=${encodeURIComponent(b.dataset.hl)}">
+    <figcaption>${esc(b.textContent.trim())} · подсвечено значение из ответа</figcaption></figure>`).join("");
+  $$("figure", box).forEach((f) => {
+    $("img", f).addEventListener("error", () => f.remove());
+    f.addEventListener("click", () => openPage(f.dataset.doc, +f.dataset.page, f.dataset.hl));
+  });
+  const anchor = $(".conflict, .sources, .verify", bubble);
+  if (anchor) anchor.before(box); else bubble.appendChild(box);
 }
 function addFeedback(bubble, text) {
   // оценка ответа механиком — в журнал (вкладка «Журнал»): по ней видно, где агент ошибается
