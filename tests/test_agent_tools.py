@@ -173,3 +173,17 @@ def test_llm_down_answers_from_manual_pages(monkeypatch):
     assert "Модель сейчас недоступна" in done["text"] and "[[yamz236_" in done["text"]
     assert done["verification"]["refs_ok"] == done["verification"]["refs_total"] > 0
     assert any(e["type"] == "llm_failed" for e in events)
+
+
+def test_general_knowledge_has_no_numbers_or_steps():
+    # общие знания — с пометкой «не из руководства», без чисел и порядка работ (разъяснение заказчика 27.11)
+    text = ("В руководствах на ЯМЗ-236М2 этого нет. Ближе всего — раздел о выпуске [[yamz236_re:52]].\n\n"
+            "**Не из руководства (общие знания):** на ЯМЗ-236М2 сажевого фильтра нет. Обычно его меняют каждые "
+            "150 тыс. км. Проверьте противодавление выпуска.\n\n"
+            "**Не из руководства:**\n1. Снимите трубу.\n2. Затяните хомут моментом 25 Н·м.")
+    out, removed = agent._guard_general_knowledge(text)
+    assert removed == 3
+    assert "150" not in out and "25 Н·м" not in out and "Снимите трубу" not in out
+    assert "ЯМЗ-236М2 сажевого фильтра нет" in out and "[[yamz236_re:52]]" in out
+    assert agent._guard_general_knowledge("Момент 240-260 Н·м [[yamz236_re:23]].") == (
+        "Момент 240-260 Н·м [[yamz236_re:23]].", 0)

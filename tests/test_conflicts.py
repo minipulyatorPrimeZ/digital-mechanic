@@ -66,3 +66,17 @@ def test_thousands_and_page_lists_not_false_alarms():
     from app.kb.textutil import numbers_in
 
     assert "200000" in numbers_in("ремни — 200 000 км") and "200" in numbers_in("ремни — 200 000 км")
+
+
+def test_rule_from_the_manual_itself_and_no_specialist():
+    # разъяснение заказчика 27.11: правило выводится из руководства (единицы, ссылки разделов); механик сам специалист
+    cs = {c.id: c for c in cf.load_conflicts()}
+    c16, c17 = cs["C016"], cs["C017"]
+    assert {(s.doc, s.page) for s in c16.statements} == {("yamz236_rk", 41), ("yamz236_rk", 248), ("yamz236_rk", 286)}
+    note = c16.code_note()
+    assert "По самому руководству" in note and "421–461 Н·м" in note and "три приёма" in note
+    assert c17.status == "confirmed" and "400–700" in c17.safe_rule
+    assert [c.id for c in cf.conflicts_for("ЯМЗ-236М2", text="В сколько приёмов затягивать болты коренных подшипников?")] == ["C016"]
+    for c in cs.values():
+        assert c.by_manual, c.id
+        assert "специалист" not in c.code_note() and "уточн" not in c.note_for_model().lower()

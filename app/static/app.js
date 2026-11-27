@@ -336,6 +336,7 @@ function handleEvent(ev, turn) {
       if (!turn.bubble) turn.bubble = addEl("", "msg bot");
       turn.bubble.innerHTML = md(ev.text) + conflictsBlock(ev.conflicts) + sourcesBlock(ev.sources) + verifyBadge(ev.verification);
       addCrops(turn.bubble);
+      markGeneral(turn.bubble);
       bindRefs(turn.bubble);
       addGuideButton(turn.bubble, ev.text);
       if (ev.verification) addFeedback(turn.bubble, ev.text);
@@ -354,11 +355,13 @@ function handleEvent(ev, turn) {
 }
 
 function conflictsBlock(list) {
-  // противоречие в руководствах: обе формулировки с цитатами, безопасный вариант, совет уточнить
+  // противоречие в руководствах: обе формулировки с цитатами, что следует из самого руководства (единицы, ссылки
+  // разделов — разъяснение заказчика 27.11), безопасный вариант, если согласован
   return (list || []).map((c) => `<details class="conflict"><summary>⚠ Противоречие в руководствах: ${esc(c.topic.toLowerCase())}</summary>
     <ul>${c.statements.map((s) => `<li>${refChip(s.doc, s.page, s.hl, s.short)} «${esc(s.quote)}»</li>`).join("")}</ul>
-    ${c.safe_rule ? `<div class="safe">✅ До уточнения: <b>${esc(c.safe_rule)}</b>${c.status === "confirmed" ? " — согласовано заказчиком" : ""}.</div>` : ""}
-    <div class="muted">Агент не выбирает одну формулировку как бесспорную. Уточните у специалиста или производителя для вашей модификации двигателя.</div></details>`).join("");
+    ${c.by_manual ? `<div class="by-manual">📖 <b>По самому руководству:</b> ${inline(esc(c.by_manual))}</div>` : ""}
+    ${c.safe_rule ? `<div class="safe">✅ Безопасный вариант: <b>${esc(c.safe_rule)}</b>${c.status === "confirmed" ? " — согласовано заказчиком" : ""}.</div>` : ""}
+    </details>`).join("");
 }
 function sourcesBlock(sources) {
   if (!sources || !sources.length) return "";
@@ -794,6 +797,12 @@ function extractSteps(text) {
   return (pref || sections.reduce((a, b) => (b.items.length > a.items.length ? b : a))).items;
 }
 // Вырезки страниц с подсвеченными значениями — прямо под ответом: каждую цифру видно на странице руководства
+// абзац «Не из руководства (общие знания)» визуально отделён от ответа по руководству (числа из него убирает код)
+function markGeneral(bubble) {
+  $$("p, li", bubble).forEach((el) => {
+    if (/^\s*(не из руководства|общие (знания|сведения))/i.test(el.textContent)) el.classList.add("general");
+  });
+}
 function addCrops(bubble) {
   const seen = new Set(), items = [];
   for (const b of $$(".ref", bubble)) {

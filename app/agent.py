@@ -197,7 +197,8 @@ def tool_get_diagnosis(chat: ChatSession, session_id: str | None = None) -> tupl
     if a.applicability.get("status") == "absent":
         lines.append("Тип неисправности не подходит к этому двигателю: процедур не приводи, заявку не предлагай. "
                      "Объясни, почему заявка не оформляется (в руководствах на этот двигатель нет инструкции), "
-                     "рекомендуй дефектовку специалистом. Механику уже показан готовый текст рекомендации на "
+                     "рекомендуй дефектовку двигателя по признакам из описания проверки. Механику уже показан готовый "
+                     "текст рекомендации на "
                      "дефектовку с результатом проверки — по нему он оформляет дефектовку по порядку автопарка.")
         return "\n".join(lines), events
     lines.append(f"Приоритет (рассчитан кодом): {a.urgency}. Обоснование: {'; '.join(a.urgency_reasons)}.")
@@ -529,9 +530,59 @@ def _ensure_conflicts(chat: ChatSession, text: str) -> tuple[str, list[Conflict]
     return text, shown
 
 
+# Разъяснение заказчика 27.11: общие знания можно, с пометкой «не из руководства», но без чисел и порядка работ —
+# нормативы, допуски, моменты и порядок работ берутся только из руководства на двигатель этой машины.
+_GENERAL_HEAD = re.compile(r"^\s*(?:[-*]\s*)?(?:\*\*)?\s*(?:не из руководства|общие (?:знания|сведения))[^:\n]{0,40}:?\s*"
+                           r"(?:\*\*)?\s*", re.I)
+_DESIGNATION = re.compile(r"\[\[[^\]]*\]\]|\b(?:ЯМЗ|ЗМЗ|КамАЗ|МАЗ|ГАЗ|ПАЗ|ЛиАЗ|НефАЗ|УАЗ)[\s‑-]*\d[\w.\-]*|\bS-\d+\b|"
+                         r"\bF\d{2}\b", re.I)
+
+
+def _guard_general_knowledge(text: str) -> tuple[str, int]:
+    """Абзац «Не из руководства»: предложения с числами и шаги работ код убирает, пустой абзац — целиком."""
+    out, removed, block = [], 0, False
+    for ln in text.split("\n"):
+        head = _GENERAL_HEAD.match(ln)
+        if head:
+            block = True
+        elif block and (not ln.strip() or ln.lstrip().startswith(("**", "#", "⚠"))):
+            block = False
+        if not block:
+            out.append(ln)
+            continue
+        prefix, body = (ln[:head.end()], ln[head.end():]) if head else ("", ln)
+        if re.match(r"\s*\d+[.)]\s", body):  # нумерованный шаг — это порядок работ
+            removed += 1
+            body = ""
+        kept = []
+        for s in re.split(r"(?<=[.!?…])\s+(?=[А-ЯЁA-Z«\"(\[*])", body.strip()):  # «150 тыс. км» — не граница
+            if s and re.search(r"\d", _DESIGNATION.sub("", s)):
+                removed += 1
+            elif s:
+                kept.append(s)
+        body = " ".join(kept)
+        if head and not body:
+            out.append("\x00" + prefix)  # заголовок абзаца: удалим, если под ним ничего не останется
+        elif body:
+            out.append((prefix + body) if head else re.match(r"\s*", ln).group(0) + body)
+    res = []
+    for i, ln in enumerate(out):
+        if ln.startswith("\x00"):
+            nxt = out[i + 1] if i + 1 < len(out) else ""
+            if nxt.strip() and not nxt.startswith("\x00") and not _GENERAL_HEAD.match(nxt) and \
+                    not nxt.lstrip().startswith(("**", "#", "⚠")):
+                res.append(ln[1:].rstrip())
+            continue
+        res.append(ln)
+    return ("\n".join(res).strip() if removed else text), removed
+
+
 def _final_event(chat: ChatSession, text: str) -> dict:
     if sum(marker in text for marker in _PROMPT_MARKERS) >= 2:  # утечка системного промпта
         text = "Внутренние инструкции агента не раскрываю. Спросите про машину, проверку или руководство."
+        chat.messages[-1]["content"] = text
+    text, general_removed = _guard_general_knowledge(text)
+    if general_removed:
         chat.messages[-1]["content"] = text
     text, conflicts = _ensure_conflicts(chat, text)
     if conflicts:

@@ -1,7 +1,9 @@
 """Реестр противоречий в руководствах: одна и та же операция или норматив описаны в документах по-разному.
 
-Агент не выбирает одну формулировку как бесспорную: показывает обе со ссылками, отмечает противоречие, даёт
-безопасный вариант (если он согласован) и советует уточнить у специалиста или производителя.
+Агент не выбирает одну формулировку как бесспорную: показывает обе со ссылками, отмечает противоречие и говорит,
+что следует из самого руководства (разъяснение заказчика 27.11.2026: сравнить единицы, посмотреть, на какой раздел
+ссылается страница), плюс безопасный вариант, если он согласован. «Уточните у специалиста» не пишем: механик сам
+специалист.
 
 Записи реестра (kb/conflicts.json):
 - confirmed — противоречие подтверждено заказчиком, есть согласованное безопасное правило;
@@ -60,6 +62,7 @@ class Conflict:
     safe_rule: str = ""
     resolution: str = ""
     status: str = "auto"
+    by_manual: str = ""   # что следует из самого руководства: единицы, ссылки разделов, к какой операции относится
 
     def pages(self) -> set[tuple[str, int]]:
         return {(s.doc, s.page) for s in self.statements}
@@ -75,7 +78,7 @@ class Conflict:
     def to_dict(self) -> dict:
         ms = load_manuals()
         return {"id": self.id, "topic": self.topic, "summary": self.summary, "safe_rule": self.safe_rule,
-                "resolution": self.resolution, "status": self.status,
+                "resolution": self.resolution, "status": self.status, "by_manual": self.by_manual,
                 "statements": [{"doc": s.doc, "page": s.page, "quote": s.quote, "hl": s.hl,
                                 "short": ms[s.doc].short, "manual": ms[s.doc].code} for s in self.statements]}
 
@@ -85,12 +88,14 @@ class Conflict:
         for s in self.statements:
             lines.append(f"- {s.ref()} «{ms[s.doc].code}», стр. {s.page}: «{s.quote}»")
         lines.append(f"Суть: {self.summary}")
+        if self.by_manual:
+            lines.append(f"По самому руководству: {self.by_manual}")
         if self.safe_rule:
-            lines.append(f"Безопасный вариант до уточнения: {self.safe_rule}"
+            lines.append(f"Безопасный вариант: {self.safe_rule}"
                          + (f" ({self.resolution})" if self.resolution else "") + ".")
         lines.append("Если вопрос механика касается этой темы: приведи обе формулировки с ссылками, прямо назови это "
-                     "противоречием, не выбирай одну как бесспорную, дай безопасный вариант и порекомендуй уточнить у "
-                     "специалиста или производителя для конкретной модификации двигателя.")
+                     "противоречием, затем скажи, что следует из самого руководства (строка «По самому руководству», "
+                     "со ссылками), и безопасный вариант, если он дан. К специалисту или производителю не отправляй.")
         return "\n".join(lines)
 
     def code_note(self) -> str:
@@ -98,9 +103,11 @@ class Conflict:
         ms = load_manuals()
         parts = [f"{ms[s.doc].short}: «{s.quote}» {s.ref()}" for s in self.statements]
         text = f"⚠ **Противоречие в руководствах — {self.topic.lower()}.** " + "; ".join(parts) + "."
+        if self.by_manual:
+            text += f" **По самому руководству:** {self.by_manual}"
         if self.safe_rule:
-            text += f" До уточнения безопаснее: {self.safe_rule}."
-        return text + " Уточните у специалиста или производителя для вашей модификации двигателя."
+            text += f" Безопасный вариант: {self.safe_rule}."
+        return text
 
 
 def _load(raw: list) -> list[Conflict]:
@@ -116,7 +123,7 @@ def _load(raw: list) -> list[Conflict]:
         out.append(Conflict(id=r["id"], engines=list(r.get("engines", [])), topic=r["topic"],
                             summary=r.get("summary", ""), statements=sts, triggers=r.get("triggers", []),
                             safe_rule=r.get("safe_rule", ""), resolution=r.get("resolution", ""),
-                            status=r.get("status", "auto")))
+                            status=r.get("status", "auto"), by_manual=r.get("by_manual", "")))
     return out
 
 
