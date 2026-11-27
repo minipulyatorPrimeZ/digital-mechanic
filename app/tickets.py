@@ -139,14 +139,30 @@ def _row(row) -> dict:
     return d
 
 
-def submit(draft_id: str) -> dict:
-    """Отправка в ТОиР — только по кнопке механика. Повторная отправка того же черновика не создаёт дубль."""
+def submit(draft_id: str, urgency: str | None = None) -> dict:
+    """Отправка в ТОиР — только по кнопке механика. Повторная отправка того же черновика не создаёт дубль.
+
+    urgency — приоритет, выбранный механиком при подтверждении: система его предлагает, окончательный выбор за
+    механиком (разъяснение заказчика 26.11). Предложение системы сохраняется в черновике (urgency_system)."""
     with _lock:
         d = get_draft(draft_id)
         if not d:
             raise ValueError("Черновик заявки не найден")
         if d["status"] == "sent":
             return d
+        if urgency and urgency != d["payload"]["urgency"]:
+            if urgency not in ("low", "medium", "high"):
+                raise ValueError("Приоритет: low, medium или high")
+            meta = {k: v for k, v in d.items() if k not in
+                    ("draft_id", "ticket_id", "vehicle_id", "session_id", "status", "created_at", "sent_at", "payload")}
+            meta.setdefault("urgency_system", d["payload"]["urgency"])
+            meta["urgency_by_mechanic"] = True
+            d["payload"]["urgency"] = urgency
+            con = _db()
+            con.execute("UPDATE tickets SET payload=?, meta=? WHERE draft_id=?",
+                        (json.dumps(d["payload"], ensure_ascii=False), json.dumps(meta, ensure_ascii=False), draft_id))
+            con.commit()
+            con.close()
         payload = TicketPayload(**d["payload"]).model_dump()
         resp = clients.create_ticket(payload)
         con = _db()

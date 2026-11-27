@@ -361,6 +361,7 @@ function conflictsBlock(list) {
     <ul>${c.statements.map((s) => `<li>${refChip(s.doc, s.page, s.hl, s.short)} «${esc(s.quote)}»</li>`).join("")}</ul>
     ${c.by_manual ? `<div class="by-manual">📖 <b>По самому руководству:</b> ${inline(esc(c.by_manual))}</div>` : ""}
     ${c.safe_rule ? `<div class="safe">✅ Безопасный вариант: <b>${esc(c.safe_rule)}</b>${c.status === "confirmed" ? " — согласовано заказчиком" : ""}.</div>` : ""}
+    <div class="muted">Агент не выбирает одну формулировку как бесспорную. Для вашей модификации двигателя окончательно — уточнить у производителя.</div>
     </details>`).join("");
 }
 function sourcesBlock(sources) {
@@ -541,7 +542,7 @@ function renderTicket(d) {
       <dt>Машина</dt><dd>${esc(p.vehicle_id)} · ${esc(state.detail?.title || "")}</dd>
       <dt>Проверка</dt><dd>${esc(p.session_id)} · ${esc(p.anomaly_type)}</dd>
       <dt>Диагноз</dt><dd>${esc(p.conclusion)}</dd>
-      <dt>Приоритет</dt><dd><span class="badge u-${p.urgency}">${URG_RU[p.urgency]}</span>${d.inspection?.result === "confirmed" ? ' <span class="badge">подтверждено осмотром</span>' : ""}</dd>
+      <dt>Приоритет</dt><dd>${urgencyPicker(p.urgency, d.urgency_reasons)}${d.inspection?.result === "confirmed" ? ' <span class="badge">подтверждено осмотром</span>' : ""}</dd>
       <dt>Работы</dt><dd><ul>${p.operations.map((o) => `<li>${esc(o)}</li>`).join("")}</ul></dd>
       <dt>Запчасти</dt><dd>${p.spare_parts.length ? `<ul>${p.spare_parts.map((o) => `<li>${esc(o)}</li>`).join("")}</ul>` : "—"}${partsNote(d.parts_check)}</dd>
       <dt>Источники</dt><dd>${refs}</dd>
@@ -550,6 +551,15 @@ function renderTicket(d) {
     <div class="t-actions"><button class="primary" data-send>Отправить в ТОиР</button><button class="ghost" data-cancel>Отмена</button></div>
     <div class="t-err" hidden></div>`;
   bindRefs(el);
+  // приоритет предлагает система, окончательный выбор — за механиком (разъяснение заказчика 26.11)
+  let urgency = p.urgency;
+  $$(".urg button", el).forEach((b) => b.addEventListener("click", () => {
+    if (el.classList.contains("sent")) return;
+    urgency = b.dataset.u;
+    $$(".urg button", el).forEach((x) => x.classList.toggle("on", x === b));
+    $(".urg-mean", el).textContent = URG_MEAN[urgency] + (urgency !== p.urgency ? ` · изменено механиком (система предлагала: ${URG_RU[p.urgency]})` : "");
+    $("pre", el).textContent = JSON.stringify({ ...p, urgency }, null, 2);
+  }));
   $("[data-cancel]", el).addEventListener("click", () => {
     el.querySelector(".t-actions").innerHTML = `<span class="muted">Черновик отменён. Можно попросить агента изменить состав.</span>`;
   });
@@ -557,7 +567,7 @@ function renderTicket(d) {
     e.target.disabled = true;
     e.target.textContent = "Отправка…";
     try {
-      const r = await fetch(`/api/tickets/${d.draft_id}/submit`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ chat_id: state.chatId }) });
+      const r = await fetch(`/api/tickets/${d.draft_id}/submit`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ chat_id: state.chatId, urgency }) });
       const j = await r.json();
       if (!r.ok || !j.ok) {
         const det = typeof j.detail === "object" ? JSON.stringify(j.detail) : j.detail;
@@ -565,7 +575,8 @@ function renderTicket(d) {
       }
       $$(".v-cta").forEach((b) => b.remove());
       el.classList.add("sent");
-      el.querySelector(".t-actions").innerHTML = `<div class="t-ok">✅ Заявка ${esc(j.ticket_id)} зарегистрирована в ТОиР</div>`;
+      el.querySelector(".t-actions").innerHTML = `<div class="t-ok">✅ Заявка ${esc(j.ticket_id)} зарегистрирована в ТОиР · приоритет: ${URG_RU[urgency]}${urgency !== p.urgency ? " (выбор механика)" : ""}</div>`;
+      $$(".urg button", el).forEach((b) => (b.disabled = true));
       if (state.detail) state.detail.tickets.push({ ticket_id: j.ticket_id, session_id: p.session_id });
       renderHistory();
       setSuggestions(["История проверок", "Что проверить в первую очередь?"]);
@@ -580,6 +591,17 @@ function renderTicket(d) {
   scrollDown();
 }
 
+const URG_MEAN = {
+  high: "дефектовка до выпуска в рейс",
+  medium: "дефектовка на ближайшем ТО, машина работает под наблюдением",
+  low: "машина работает, узел проверяется на следующей проверке",
+};
+function urgencyPicker(sys, reasons) {
+  const btn = (u) => `<button type="button" data-u="${u}" class="${u === sys ? "on" : ""}">${URG_RU[u]}${u === sys ? "<small>предлагает система</small>" : ""}</button>`;
+  return `<div class="seg urg">${["high", "medium", "low"].map(btn).join("")}</div>
+    <div class="urg-mean muted">${esc(URG_MEAN[sys])}</div>
+    ${reasons && reasons.length ? `<div class="muted" style="font-size:.8rem">Почему система предлагает «${URG_RU[sys]}»: ${esc(reasons.join("; "))}</div>` : ""}`;
+}
 function partsNote(c) {
   if (!c || (!c.found && !(c.removed || []).length)) return "";
   const parts = [];

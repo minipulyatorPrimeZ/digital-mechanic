@@ -79,4 +79,5 @@ def test_rule_from_the_manual_itself_and_no_specialist():
     assert [c.id for c in cf.conflicts_for("ЯМЗ-236М2", text="В сколько приёмов затягивать болты коренных подшипников?")] == ["C016"]
     for c in cs.values():
         assert c.by_manual, c.id
-        assert "специалист" not in c.code_note() and "уточн" not in c.note_for_model().lower()
+        assert "специалист" not in c.code_note() and "уточните у производителя" in c.code_note()
+        assert "производителя двигателя" in c.note_for_model()

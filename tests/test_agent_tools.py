@@ -187,3 +187,30 @@ def test_general_knowledge_has_no_numbers_or_steps():
     assert "ЯМЗ-236М2 сажевого фильтра нет" in out and "[[yamz236_re:52]]" in out
     assert agent._guard_general_knowledge("Момент 240-260 Н·м [[yamz236_re:23]].") == (
         "Момент 240-260 Н·м [[yamz236_re:23]].", 0)
+
+
+def test_mechanic_overrides_suggested_priority(monkeypatch):
+    # приоритет предлагает система, окончательный выбор — за механиком; предложение системы сохраняется
+    import sqlite3
+    from pathlib import Path
+
+    db = Path(__file__).resolve().parents[1] / ".tmp" / "test_urgency.db"
+    db.parent.mkdir(exist_ok=True)
+    db.unlink(missing_ok=True)
+    real_db = agent.tickets._db
+
+    def temp_db():
+        con = sqlite3.connect(db, check_same_thread=False)
+        con.execute(real_db().execute("SELECT sql FROM sqlite_master WHERE name='tickets'").fetchone()[0]
+                    .replace("CREATE TABLE", "CREATE TABLE IF NOT EXISTS"))
+        return con
+
+    monkeypatch.setattr(agent.tickets, "_db", temp_db)
+    sent = []
+    monkeypatch.setattr(agent.tickets.clients, "create_ticket", lambda p: sent.append(p) or {"ticket_id": "TKT-T1"})
+    chat = _chat("B418HK98", "S-0009")
+    text, events = agent.tool_create_ticket(chat, **agent.ticket_args_from_card(chat))
+    draft = next(e["draft"] for e in events if e["type"] == "ticket_draft")
+    assert draft["payload"]["urgency"] == "high"
+    d = agent.tickets.submit(draft["draft_id"], urgency="medium")
+    assert sent[0]["urgency"] == "medium" and d["urgency_system"] == "high" and d["urgency_by_mechanic"]

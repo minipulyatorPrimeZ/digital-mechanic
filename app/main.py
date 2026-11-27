@@ -268,7 +268,7 @@ def inspection(body: dict = Body(...)):
 @app.post("/api/tickets/{draft_id}/submit")
 def submit_ticket(draft_id: str, body: dict = Body(default={})):
     try:
-        d = tickets.submit(draft_id)
+        d = tickets.submit(draft_id, urgency=str(body.get("urgency") or "") or None)
     except clients.ServiceError as e:
         return JSONResponse({"ok": False, "message": str(e), "detail": e.detail}, status_code=502)
     except ValueError as e:
@@ -276,7 +276,10 @@ def submit_ticket(draft_id: str, body: dict = Body(default={})):
     c = agent.CHATS.get(str(body.get("chat_id") or ""))
     if c:
         agent.ticket_sent_note(c, d)
-    audit.event("ticket_sent", d["vehicle_id"], d["session_id"], {"ticket_id": d["ticket_id"], "payload": d["payload"]},
+    audit.event("ticket_sent", d["vehicle_id"], d["session_id"],
+                {"ticket_id": d["ticket_id"], "payload": d["payload"],
+                 **({"urgency_system": d["urgency_system"], "urgency_by_mechanic": True}
+                    if d.get("urgency_by_mechanic") else {})},
                 body.get("chat_id"))
     return {"ok": True, "ticket_id": d["ticket_id"], "draft": d}
 
