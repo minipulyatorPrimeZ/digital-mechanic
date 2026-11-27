@@ -4,19 +4,57 @@
     {
       "name": "mock-ml",
       "runtimeExecutable": "D:\\AIKUZNICA\\.venv\\Scripts\\python.exe",
-      "runtimeArgs": ["-m", "uvicorn", "mock_ml.app:app", "--port", "8001", "--app-dir", "mocks/neurodvs"],
+      "runtimeArgs": [
+        "-m",
+        "uvicorn",
+        "mock_ml.app:app",
+        "--port",
+        "8001",
+        "--app-dir",
+        "mocks/neurodvs"
+      ],
       "port": 8001
     },
     {
       "name": "mock-toir",
       "runtimeExecutable": "D:\\AIKUZNICA\\.venv\\Scripts\\python.exe",
-      "runtimeArgs": ["-m", "uvicorn", "mock_toir.app:app", "--port", "8002", "--app-dir", "mocks/neurodvs"],
+      "runtimeArgs": [
+        "-m",
+        "uvicorn",
+        "mock_toir.app:app",
+        "--port",
+        "8002",
+        "--app-dir",
+        "mocks/neurodvs"
+      ],
       "port": 8002
     },
     {
       "name": "app",
       "runtimeExecutable": "D:\\AIKUZNICA\\.venv\\Scripts\\python.exe",
-      "runtimeArgs": ["-m", "uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000", "--reload", "--reload-dir", "app", "--timeout-graceful-shutdown", "2"],
+      "runtimeArgs": [
+        "-m",
+        "uvicorn",
+        "app.main:app",
+        "--host",
+        "0.0.0.0",
+        "--port",
+        "8000",
+        "--reload",
+        "--reload-dir",
+        "app",
+        "--timeout-graceful-shutdown",
+        "2"
+      ],
+      "port": 8000
+    },
+    {
+      "name": "app-bm25",
+      "runtimeExecutable": "D:\\AIKUZNICA\\.venv\\Scripts\\python.exe",
+      "runtimeArgs": [
+        "-c",
+        "import os; os.environ['RETRIEVAL_MODE']='bm25'; import uvicorn; uvicorn.run('app.main:app', host='0.0.0.0', port=8000)"
+      ],
       "port": 8000
     }
   ]

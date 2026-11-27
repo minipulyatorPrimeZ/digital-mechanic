@@ -1,18 +1,18 @@
 {
  "retrieval": {
-  "hit@1": 0.762,
-  "hit@3": 0.952,
+  "hit@1": 0.792,
+  "hit@3": 0.958,
   "hit@5": 1.0,
-  "mrr": 0.861,
-  "n": 42,
+  "mrr": 0.882,
+  "n": 48,
   "mode": "hybrid"
  },
  "agent": {
-  "norm_value_ok": "38/38",
-  "norm_gold_page_cited": "38/38",
-  "conflicts_ok": "4/4",
+  "norm_value_ok": "42/42",
+  "norm_gold_page_cited": "42/42",
+  "conflicts_ok": "6/6",
   "refusals_ok": "6/6",
-  "avg_latency_s": 13.1
+  "avg_latency_s": 40.6
  },
  "agent_fleet": {
   "answers": 69,
@@ -133,16 +133,17 @@
   "mode": "hybrid",
   "retrieval": {
    "n": 232,
-   "hit1": 182,
-   "hit3": 210,
-   "hit5": 220,
-   "hit8": 225
+   "hit1": 187,
+   "hit3": 213,
+   "hit5": 224,
+   "hit8": 227
   },
   "agent": {
    "n": 60,
    "value_ok": 55,
    "page_ok": 58,
    "avg_latency_s": 11.2
-  }
+  },
+  "note": "поиск пересчитан 27.11 после распознавания карт дефектации; агент на 60 — замер 26.11"
  }
 }
