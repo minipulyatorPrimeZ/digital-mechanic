@@ -1,7 +1,11 @@
 "use strict";
-/* Автопилот демонстрации для записи видео: ?demo=1. Проигрывает сценарии С1–С4 в настоящем приложении —
-   живой агент, настоящие Mock ML и Mock ТОиР; добавляет только титры и нажатия. Перед записью:
-   scripts\reset_demo.py --yes и перезапуск run.py (номер заявки с TKT-0001). Esc — остановить. */
+/* Автопилот демонстрации для записи видео в настоящем приложении — живой агент, настоящие Mock ML и Mock ТОиР;
+   добавляет только титры и нажатия. Перед записью: scripts\reset_demo.py --yes и перезапуск run.py (TKT-0001).
+     ?demo=1      — сценарии С1–С4 и дополнительные возможности (ролик до 3 минут);
+     ?demo=short  — ролик до 60 секунд: голос → вердикт → объяснение со ссылками → вопрос → заявка → плохая запись.
+   Правила организаторов (27.11): экран — одним фрагментом, ускорять можно только ожидание ответа модели; руководства —
+   небольшими фрагментами со ссылкой на страницу (вырезки), без целых страниц и их последовательного просмотра.
+   Esc — остановить. */
 (function () {
   const params = new URLSearchParams(location.search);
   if (!params.get("demo")) return;
@@ -58,11 +62,10 @@
     await waitFor(() => $(".verdict"));
     await say("Вердикт считает код: узел подсвечен на схеме двигателя, приоритет «высокий» — оценка растёт от проверки к проверке", 2450);
     await idle();
-    await say("Агент объясняет по руководствам двигателя этой машины. Каждая цифра — со ссылкой на страницу PDF", 2100);
+    await say("Агент объясняет по руководствам двигателя этой машины. Каждая цифра — со ссылкой на документ и страницу PDF", 2100);
+    // руководство показываем небольшим фрагментом со ссылкой на страницу — целые страницы в ролик не берём
     const crop = lastBot() && $(".crops figure", lastBot());
-    if (crop) { scrollTo(crop); await say("Под ответом — вырезка страницы руководства, цифра из ответа подсвечена", 1750); }
-    const ref = lastBot() && $(".ref", lastBot());
-    if (ref) { scrollTo(ref); await sleep(800); ref.click(); await sleep(2450); closeSheet("#page-sheet"); }
+    if (crop) { scrollTo(crop); await say("Под ответом — вырезка страницы руководства, цифра из ответа подсвечена", 2200); }
     const conf = lastBot() && $(".conflict", lastBot());
     if (conf) {
       scrollTo(conf); conf.open = true;
@@ -130,7 +133,7 @@
     await sleep(2800);
     await click("#tiles .tile.quarantine");
     await sleep(1750);
-    await say("Аудит документации заказчика: 15 противоречий, покрытие неисправностей руководствами", 700);
+    await say("Аудит документации заказчика: 17 противоречий, покрытие неисправностей руководствами", 700);
     $("#btn-docaudit").click();
     await sleep(3150);
     closeSheet("#docaudit-sheet");
@@ -140,5 +143,38 @@
     await say("<b>Цифровой механик</b> · проверено: 42/42 ответа по руководствам, 351/351 ссылок, сценарий ≈ 1 ₽", 3500);
     cap.classList.remove("on");
   }
-  window.addEventListener("load", () => setTimeout(() => run().catch(() => cap.classList.remove("on")), 1200));
+  // ролик до 60 секунд одним дублем: без учёта ожидания модели (его при монтаже можно ускорить) — около 30 секунд
+  async function runShort() {
+    if (!$("#consent-sheet").hidden) { $("#consent-box").click(); await sleep(300); $("#consent-ok").click(); }
+    await say("<b>Цифровой механик</b>: проверка двигателя → объяснение по руководству → заявка в ТОиР", 1500);
+    await typeAndSend("Проверь машину В418НК98", true);
+    await waitFor(() => $(".verdict"));
+    await say("Вердикт считает код: узел на схеме двигателя, приоритет с обоснованием", 1600);
+    await idle();
+    const crop = lastBot() && $(".crops figure", lastBot());
+    if (crop) scrollTo(crop);
+    await say("Каждая цифра — со ссылкой на страницу PDF, под ответом — вырезка с подсвеченным значением", 1900);
+    await typeAndSend("Какой тепловой зазор выставлять на клапанах?");
+    await idle();
+    scrollTo(lastBot());
+    await say("Диалог — только по руководству двигателя этой машины, цифры сверены кодом", 1700);
+    await click(".v-cta");
+    await waitFor(() => $(".ticket [data-send]"));
+    await idle();
+    scrollTo($(".ticket"));
+    await sleep(1200);
+    await click(".ticket [data-send]");
+    await waitFor(() => $(".ticket .t-ok"));
+    await say("Заявку отправляет механик — номер из ТОиР", 1500);
+    await selectVehicle("P456AT178", "S-0003");
+    diagnose();
+    await waitFor(() => $(".verdict.fail"));
+    await idle();
+    scrollTo(lastBot());
+    await say("Плохая запись — без диагноза: как перезаписать, заявки нет", 1900);
+    await say("<b>Цифровой механик</b> · 42/42 ответа по руководствам, каждая ссылка и цифра проверены кодом", 2300);
+    cap.classList.remove("on");
+  }
+  const mode = params.get("demo") === "short" ? runShort : run;
+  window.addEventListener("load", () => setTimeout(() => mode().catch(() => cap.classList.remove("on")), 1200));
 })();
