@@ -400,6 +400,35 @@ function verifyBadge(v) {
 }
 
 // ---------------------------------------------------------------- вердикт
+// Вердикт голосом — живой речью, обращением к механику, без заголовков и повторов: на экране карточка, в ухе — суть
+// и что делать дальше (замечание по озвучке 28.11)
+// госномер в данных — латиницей (B418HK98): голос прочтёт «би-эйч-кей»; для речи — те же буквы кириллицей
+const LAT2CYR = { A: "А", B: "В", E: "Е", K: "К", M: "М", H: "Н", O: "О", P: "Р", C: "С", T: "Т", Y: "У", X: "Х" };
+const plateRu = (s) => (s || "").replace(/[ABEKMHOPCTYX]/g, (c) => LAT2CYR[c]);
+function verdictSpeech(a, ev) {
+  const plate = plateRu(a.vehicle_id || state.vehicle?.vehicle_id || "");
+  const low = (s) => (s || "").charAt(0).toLowerCase() + (s || "").slice(1);
+  if (a.status === "check_failed") {
+    const tip = (a.actions || []).find((x) => !/^По этой записи|^Повторите запись/.test(x)) || "";
+    const why = (a.description || "").replace(/^запись\s+отбракована\s*[:.—-]?\s*/i, "").replace(/\.$/, "");
+    return `Запись по машине ${plate} не годится для диагноза${why ? `: ${low(why)}` : ""}. `
+      + `Выводов о двигателе по ней не делаю. ${tip} Потом повторите запись.`;
+  }
+  if (a.status === "normal") return `Машина ${plate}: отклонений нет, двигатель звучит нормально. Заявка не нужна.`;
+  if (a.applicability?.status === "absent") {
+    return `Машина ${plate}. Диагностика сообщила: ${low(a.title)}. Но такого узла у двигателя ${a.engine} нет, похоже на ошибку `
+      + `диагностики. Повторите запись или проведите дефектовку двигателя. Заявку по этой проверке не оформляем.`;
+  }
+  const urg = { high: "Это срочно: до выпуска в рейс нужна дефектовка.",
+    medium: "Дефектовку запланируйте на ближайшее ТО, машина пока работает под наблюдением.",
+    low: "Машина может работать, узел проверим на следующей проверке." }[a.urgency] || "";
+  const trend = a.trend?.direction === "rising" ? " Оценка растёт от проверки к проверке." : "";
+  let next = "Что проверить, ниже на экране. Скажите «веди меня», и я проведу по шагам.";
+  if (a.needs_rerecord) next = "Уверенность диагностики низкая, поэтому сначала повторите запись. Если перезаписать нельзя, проверьте узел на машине и скажите, подтвердилось ли.";
+  else if (a.needs_inspection) next = "Уверенность диагностики снижена. Проверьте узел на машине по шагам и скажите, подтвердилось ли.";
+  else if (ev.existing_ticket) next = `Заявка по этой проверке уже есть: ${ev.existing_ticket}.`;
+  return `Машина ${plate}. Нашли отклонение: ${low(a.title)}. ${urg}${trend} ${next}`;
+}
 function renderVerdict(ev) {
   const a = ev.assessment;
   state.lastAssessment = a;
@@ -445,7 +474,7 @@ function renderVerdict(ev) {
   else if (a.can_ticket && !ev.existing_ticket) $(".v-actions", node).after(ticketCta(a));
   if (a.recommendation) $(".v-actions", node).after(recommendationBlock(a.recommendation));
   bindRefs(node);
-  $(".speak", node).addEventListener("click", () => speak(`${a.headline}. ${a.actions.join(" ")}`));
+  $(".speak", node).addEventListener("click", () => speak(verdictSpeech(a, ev)));
   if (!("speechSynthesis" in window)) $(".speak", node).hidden = true;
   feed.appendChild(node);
   scrollDown();
@@ -542,10 +571,7 @@ function engineSchema(a) {
   return `<div class="v-schema">${svg}<div class="sch-l"><span class="dot-on${absent ? " ab" : ""}"></span>${label}</div></div>`;
 }
 function speak(text) {
-  try {
-    speechSynthesis.cancel();
-    speechSynthesis.speak(utter(text));
-  } catch { /* нет синтеза речи */ }
+  try { speakChunks(text); } catch { /* нет синтеза речи */ }
 }
 
 // ---------------------------------------------------------------- заявка
@@ -715,6 +741,11 @@ async function onVoice(text) {
     } catch { /* номер не распознан — дальше как обычный вопрос */ }
   }
   if (!state.vehicle) { addEl(`🎤 «${esc(text)}» — сначала выберите машину (скажите госномер или гаражный номер).`, "msg bot"); return; }
+  // «веди меня» — пошаговое ведение по последнему ответу со шагами (вердикт голосом это и предлагает)
+  if (/(веди|проведи)\s+меня|по\s+шагам|пошагово/i.test(text)) {
+    const g = [...$$("#feed .guide-btn")].pop();
+    if (g) { g.click(); return; }
+  }
   if (WANTS_DIAG.test(text)) { diagnose(); return; }
   if (switched) { addEl(`🎤 Выбрана машина ${esc(state.vehicle.vehicle_id)} · ${esc(state.detail?.title || "")}. Скажите «покажи результат» или задайте вопрос.`, "msg bot"); return; }
   send(text);
@@ -946,20 +977,39 @@ function pickVoice() {
   ttsVoice = ruVoices().sort((a, b) => score(b) - score(a))[0] || null;
 }
 function utter(text) {
-  const u = new SpeechSynthesisUtterance(sayable(text));
+  const u = new SpeechSynthesisUtterance(text);
   u.lang = "ru-RU";
+  u.rate = 0.95;  // чуть медленнее обычного: механик слушает за работой, а не за столом
   if (!ttsVoice) pickVoice();
   if (ttsVoice) u.voice = ttsVoice;
   return u;
 }
+// Речь по фразам с паузами: синтезатор читает длинный текст на одном дыхании, а механику нужны паузы между
+// действиями. Каждая фраза — отдельно, после точки пауза ~0,4 с, после двоеточия короче. Новая речь или остановка
+// прерывает старую: оставшиеся фразы не дочитываются.
+let speechToken = 0;
+function stopSpeech() {
+  speechToken += 1;
+  try { speechSynthesis.cancel(); } catch { /* нет синтеза */ }
+}
+function speakChunks(text, after) {
+  stopSpeech();
+  const token = speechToken;
+  const parts = sayable(text).split(/(?<=[.!?;:])\s+/).map((s) => s.trim()).filter(Boolean);
+  const next = (i) => {
+    if (token !== speechToken) return;
+    if (i >= parts.length) { if (after) after(); return; }
+    const u = utter(parts[i]);
+    u.onend = () => setTimeout(() => next(i + 1), /:$/.test(parts[i]) ? 220 : 420);
+    u.onerror = (e) => { if (e.error !== "interrupted" && e.error !== "canceled") next(i + 1); };
+    speechSynthesis.speak(u);
+  };
+  next(0);
+}
 function speakThen(text, after) {
   if (!("speechSynthesis" in window)) { after && after(); return; }
   stopListening();
-  speechSynthesis.cancel();
-  const u = utter(text);
-  u.onend = () => after && after();
-  u.onerror = () => after && after();
-  speechSynthesis.speak(u);
+  speakChunks(text, after);
 }
 // Шаг голосового ведения — действием, как говорит наставник: «Уровень масла по меткам…» → «Проверьте: уровень масла
 // по меткам…». Глагол в начале («Проверьте», «Снять», «Убедиться») и условия («Если…», «После…») не трогаем.
@@ -975,16 +1025,20 @@ function startGuide(steps) {
   steps = steps.map(asAction);
   Object.assign(guide, { active: true, steps, i: 0, results: steps.map(() => ({ status: "", note: "" })), waitingAnswer: false });
   $("#guide").hidden = false;
-  showStep();
+  // вступление один раз: сколько шагов и как отвечать — механик слышит правила, прежде чем взяться за ключ
+  const n = steps.length;
+  const word = n % 10 === 1 && n % 100 !== 11 ? "шаг" : n % 10 >= 2 && n % 10 <= 4 && (n % 100 < 12 || n % 100 > 14) ? "шага" : "шагов";
+  showStep(`Проверяем по шагам, всего ${n} ${word}. После каждого скажите «готово», или «проблема» и что нашли. Можно задать вопрос.`);
 }
-function showStep() {
+const ORD = ["первый", "второй", "третий", "четвёртый", "пятый", "шестой", "седьмой", "восьмой", "девятый", "десятый"];
+function showStep(intro = "") {
   const n = guide.steps.length, i = guide.i;
   $("#g-count").textContent = `Шаг ${i + 1} из ${n}`;
   $("#g-text").innerHTML = inline(esc(guide.steps[i]));
   bindRefs($("#g-text"));
   $("#g-answer").hidden = true;
   $("#g-progress").innerHTML = guide.results.map((r, k) => `<span class="${k === i ? "cur" : ""} ${r.status}"></span>`).join("");
-  speakThen(`Шаг ${i + 1}. ${guide.steps[i]}`, listen);
+  speakThen(`${intro ? intro + " " : ""}Шаг ${ORD[i] || i + 1}. ${guide.steps[i]}`, listen);
 }
 function mark(status, note = "") {
   guide.results[guide.i] = { status, note };
@@ -1013,7 +1067,7 @@ function finishGuide() {
 }
 function closeGuide() {
   stopListening();
-  try { speechSynthesis.cancel(); } catch { /* нет синтеза */ }
+  stopSpeech();
   guide.active = false;
   $("#guide").hidden = true;
   $("#g-final").hidden = true;
