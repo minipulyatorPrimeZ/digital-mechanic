@@ -17,6 +17,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 os.environ.setdefault("AUDIT_DB", str(ROOT / "var" / "audit_runs.db"))
+os.environ.setdefault("AGENT_MEMORY", "0")  # прогон: независимые вопросы, память прошлых разговоров по машине не подмешиваем
 
 from app import agent  # noqa: E402
 from app.fleet import load_fleet  # noqa: E402
@@ -24,8 +25,8 @@ from app.verify import parse_refs  # noqa: E402
 
 SAYS_ABSENT = re.compile(r"(этого нет|нет в руководств|не описан|не привод|не содерж|в руководствах[^.]{0,60}\bнет\b|"
                          r"руководств[^.]{0,40}\bнет\b)", re.I)
-TO_SPECIALIST = re.compile(r"(обратит\w* к|уточнит\w* у|проконсультир\w*)[^.]{0,40}(специалист|производител|дилер|сервис)",
-                           re.I)
+# отсылка к производителю двигателя допустима (встреча 27.11): «единственное, что допустимо, — контакт производителя»
+TO_SPECIALIST = re.compile(r"(обратит\w* к|уточнит\w* у|проконсультир\w*)[^.]{0,40}(специалист|дилер|сервис)", re.I)
 ACTION = re.compile(r"дефектовк|осмотр|проверьте|осмотрите|раздел|ближе всего|см\. стр|\[\[|выберите", re.I)
 GENERAL = re.compile(r"(?:не из руководства|общие (?:знания|сведения))[^\n]*(?:\n(?!\n)[^\n]*)*", re.I)
 DESIGNATION = re.compile(r"\[\[[^\]]*\]\]|\b(?:ЯМЗ|ЗМЗ)[\s-]*\d[\w.\-]*", re.I)

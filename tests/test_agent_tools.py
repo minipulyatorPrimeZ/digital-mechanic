@@ -214,3 +214,24 @@ def test_mechanic_overrides_suggested_priority(monkeypatch):
     assert draft["payload"]["urgency"] == "high"
     d = agent.tickets.submit(draft["draft_id"], urgency="medium")
     assert sent[0]["urgency"] == "medium" and d["urgency_system"] == "high" and d["urgency_by_mechanic"]
+
+
+def test_vehicle_journal_continues_long_repair(monkeypatch, tmp_path):
+    # встреча 27.11: ремонт идёт несколько дней, продолжает другой механик — агент помнит прошлые разговоры по машине
+    from app import audit, journal
+
+    monkeypatch.setenv("AUDIT_DB", str(tmp_path / "audit.db"))
+    audit.log({"kind": "diagnose", "vehicle_id": "B418HK98", "session_id": "S-0009", "chat_id": "c1",
+               "question": "Получить результат диагностики (проверка S-0009)", "answer": "**Наблюдения**\nСтук клапанов.",
+               "status": "ok"})
+    audit.log({"kind": "question", "vehicle_id": "B418HK98", "session_id": "S-0009", "chat_id": "c1",
+               "question": "Какой зазор выставлять?", "answer": "Зазор 0,25–0,30 мм [[yamz236_re:31]].", "status": "ok"})
+    audit.event("ticket_sent", "B418HK98", "S-0009", {"ticket_id": "TKT-0007", "payload": {"urgency": "high"}}, "c1")
+    s = journal.summary("B418HK98")
+    assert [e["kind"] for e in s["entries"]] == ["diagnose", "question", "ticket_sent"]
+    assert "TKT-0007" in s["stopped_at"] and "[[" not in s["entries"][1]["answer"]
+    note = journal.memory_note("B418HK98", chat_id="c2")
+    assert "Какой зазор выставлять?" in note and "TKT-0007" in note
+    assert journal.memory_note("B418HK98", chat_id="c1") is None  # свой же разговор в память не подмешивается
+    chat = agent.get_chat("c2", "B418HK98")
+    assert any(m["role"] == "system" and "Журнал работы" in m["content"] for m in chat.messages[1:])

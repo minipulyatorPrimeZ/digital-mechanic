@@ -94,6 +94,16 @@ def vehicles():
     return out
 
 
+@app.get("/api/vehicle/{vehicle_id}/journal")
+def vehicle_journal(vehicle_id: str):
+    """Журнал работы по машине: что уже делали и на чём остановились (длящийся ремонт, смена механика)."""
+    from app import journal
+
+    if not get_vehicle(vehicle_id):
+        raise HTTPException(404, "Машина не найдена")
+    return journal.summary(vehicle_id) or {"entries": []}
+
+
 @app.get("/api/vehicle/{vehicle_id}")
 def vehicle(vehicle_id: str):
     v = get_vehicle(vehicle_id)

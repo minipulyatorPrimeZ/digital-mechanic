@@ -195,6 +195,11 @@ main { flex: 1; width: 100%; max-width: 820px; margin: 0 auto; display: flex; fl
 .msg.user .shot { display: block; max-width: 220px; max-height: 220px; border-radius: 10px; margin-bottom: 4px; }
 .a-row .a-shot { display: block; max-width: 240px; max-height: 240px; border-radius: 8px; margin-bottom: 6px; }
 .msg.bot .general { border-left: 3px solid var(--warn); padding-left: 8px; color: var(--muted); }
+/* журнал работы по машине: длящийся ремонт, смена механика */
+.journal { border: 1px dashed var(--primary); border-radius: 12px; padding: 10px 12px; background: var(--card); font-size: .88rem; margin-bottom: 8px; }
+.journal .j-list { margin: 6px 0; padding-left: 18px; display: grid; gap: 3px; }
+.journal .j-stop { margin-top: 4px; font-weight: 600; }
+.journal .j-hint { margin-top: 4px; font-size: .8rem; }
 .icon.rec { background: var(--alert); color: #fff; }
 .icon:disabled { opacity: .5; }
 

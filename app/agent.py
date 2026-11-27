@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 import re
 import threading
 import time
@@ -14,7 +15,7 @@ import uuid
 from dataclasses import dataclass, field
 from typing import Iterator
 
-from app import audit, clients, llm, tickets
+from app import audit, clients, journal, llm, tickets
 from app.fleet import Vehicle, get_vehicle
 from app.kb.conflicts import Conflict, conflicts_for
 from app.kb.manuals import load_manuals, manuals_for_engine
@@ -73,6 +74,11 @@ def get_chat(chat_id: str, vehicle_id: str, session_id: str | None = None, style
     if chat is None or chat.vehicle.vehicle_id != vehicle_id:
         chat = ChatSession(chat_id=chat_id, vehicle=v)
         chat.messages = [{"role": "system", "content": system_prompt(v)}]
+        # длящийся ремонт: разговор привязан к машине — агент помнит прошлые разговоры по ней (app/journal.py)
+        if os.getenv("AGENT_MEMORY", "1") != "0":
+            note = journal.memory_note(vehicle_id, chat_id)
+            if note:
+                chat.messages.append({"role": "system", "content": note})
         CHATS[chat_id] = chat
     if session_id:
         chat.session_id = session_id

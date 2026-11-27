@@ -114,6 +114,23 @@ async function selectVehicle(id, sessionId) {
   $("#feed").innerHTML = "";
   renderHistory();
   setSuggestions(["Получить результат диагностики", "История проверок"]);
+  loadJournal(id);
+}
+// Длящийся ремонт (встреча с заказчиком 27.11): разговор привязан к машине, а не к устройству — механик из следующей
+// смены видит, что уже делали и на чём остановились, агент помнит прошлые разговоры по этой машине
+async function loadJournal(id) {
+  let j;
+  try { j = await api(`/api/vehicle/${encodeURIComponent(id)}/journal`); } catch { return; }
+  if (!j.entries || !j.entries.length || state.vehicle?.vehicle_id !== id) return;
+  const icon = { diagnose: "🔧", question: "💬", inspection: "🔍", photo: "📸", ticket_sent: "📝", escalation: "📨" };
+  const when = (ts) => new Date(ts).toLocaleString("ru-RU", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" });
+  const items = j.entries.slice(-6).map((e) => `<li><span class="muted">${esc(when(e.ts))}</span> ${icon[e.kind] || "•"} ${esc(e.text)}${e.answer ? ` <span class="muted">→ ${esc(e.answer)}</span>` : ""}</li>`).join("");
+  const el = addEl(`<div class="j-head">📒 <b>Работа по машине продолжается</b> · последний раз ${esc(j.last_when)}</div>
+    <ul class="j-list">${items}</ul>
+    ${j.stopped_at ? `<div class="j-stop">Остановились на: ${esc(j.stopped_at)}</div>` : ""}
+    <div class="muted j-hint">Агент помнит эти разговоры, даже если их вёл другой механик. Продолжайте вопросом или голосом.</div>`, "journal");
+  $("#feed").prepend(el);
+  if (!state.busy) setSuggestions(["На чём мы остановились?", "Получить результат диагностики", "История проверок"]);
 }
 $("#session-select").addEventListener("change", (e) => { state.sessionId = e.target.value; renderHistory(); });
 
