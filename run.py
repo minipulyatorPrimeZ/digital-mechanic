@@ -71,7 +71,16 @@ def main() -> None:
     ap.add_argument("--port", type=int, default=int(os.getenv("APP_PORT", "8000")))
     ap.add_argument("--https", action="store_true",
                     help="https с самоподписанным сертификатом — голосовой ввод с телефона в локальной сети")
+    ap.add_argument("--host", default=os.getenv("APP_HOST", "0.0.0.0"),
+                    help="адрес приложения: 0.0.0.0 — доступно с телефона в сети; на стенде за https-прокси — 127.0.0.1")
     args = ap.parse_args()
+    fleet = Path(os.getenv("FLEET_DATA_PATH") or "mocks/neurodvs/data/vehicles.json")
+    missing = [str(p) for p in ((fleet if fleet.is_absolute() else ROOT / fleet), ROOT / "kb" / "pages") if not p.exists()]
+    if missing or not any((ROOT / os.getenv("MANUALS_DIR", "materials")).glob("*.pdf")):
+        print("Нет материалов задачи (" + (", ".join(missing) or "PDF руководств") + "). В открытом репозитории их нет "
+              "по просьбе организаторов: задайте MATERIALS_URL и KB_URL в .env и запустите: "
+              "python scripts/fetch_materials.py")
+        sys.exit(1)
     env = dict(os.environ, PYTHONUTF8="1")
     procs = []
     if not args.no_mocks:
@@ -82,7 +91,7 @@ def main() -> None:
             procs.append(subprocess.Popen([sys.executable, "-m", "uvicorn", mod, "--port", str(port),
                                            "--app-dir", str(MOCKS), "--log-level", "warning"], cwd=ROOT, env=env))
             print(f"запущен {mod.split('.')[0]} на http://127.0.0.1:{port}")
-    app_cmd = [sys.executable, "-m", "uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", str(args.port)]
+    app_cmd = [sys.executable, "-m", "uvicorn", "app.main:app", "--host", args.host, "--port", str(args.port)]
     scheme, ip = "http", lan_ip()
     if args.https:
         try:

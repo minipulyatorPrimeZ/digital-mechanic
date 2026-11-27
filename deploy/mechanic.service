@@ -1,0 +1,15 @@
+[Unit]
+Description=Цифровой механик: приложение и заглушки Mock ML / Mock ТОиР
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=mechanic
+WorkingDirectory=/opt/mechanic
+Environment=PYTHONUTF8=1
+ExecStart=/opt/mechanic/.venv/bin/python run.py --host 127.0.0.1
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

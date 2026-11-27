@@ -47,6 +47,8 @@ def page_text(rec: dict, ocr_dir: Path) -> str:
     ocr_file = ocr_dir / f"{rec['page']}.json"
     if rec["need_ocr"] and ocr_file.exists():
         ocr = json.loads(ocr_file.read_text(encoding="utf-8"))["text"]
+        if rec.get("rotated") or rec.get("scrambled"):  # текстовый слой перемешан — только распознанный текст
+            return ocr
         body = (body + "\n" + ocr).strip() if len(body) >= 30 else ocr
     return body
 

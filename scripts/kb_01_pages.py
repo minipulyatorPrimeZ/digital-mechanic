@@ -23,6 +23,16 @@ from app.kb.textutil import clean_page_text  # noqa: E402
 OUT = settings.kb_dir / "pages"
 
 
+def is_scrambled(body: str) -> bool:
+    """Текстовый слой таблицы, где слова лежат вперемешку (карты дефектации, таблицы характеристик): много длинных
+    пробельных промежутков и мало букв на символ. Проверено на всех 1743 страницах: 141 такая страница."""
+    if len(body) < 300:
+        return False
+    gaps = len(re.findall(r" {25,}", body))
+    density = len("".join(re.findall(r"\w+", body))) / max(1, len(body))
+    return gaps >= 15 and density < 0.25
+
+
 def image_coverage(page) -> float:
     area = page.rect.width * page.rect.height
     covered = 0.0
@@ -76,11 +86,13 @@ def process(manual, force: bool) -> None:
     with tmp.open("w", encoding="utf-8") as f:
         for i, (t, cov) in enumerate(zip(texts, covs)):
             body = strip_boilerplate(t, bp)
-            # повёрнутая страница (таблицы характеристик) — текстовый слой рассыпан по столбцам: нужен OCR вместо него
-            need_ocr = len(body) < 30 or (len(body) < 200 and cov > 0.25) or rotated[i]
+            # повёрнутая страница (таблицы характеристик) или карта дефектации, где слова текстового слоя перемешаны:
+            # связь «параметр — значение» потеряна, нужен OCR вместо текстового слоя
+            scrambled = is_scrambled(body)
+            need_ocr = len(body) < 30 or (len(body) < 200 and cov > 0.25) or rotated[i] or scrambled
             n_ocr += need_ocr
             rec = {"doc": manual.id, "page": i + 1, "text": t, "body": body, "chars": len(body),
-                   "img_cov": round(cov, 3), "need_ocr": need_ocr, "rotated": rotated[i]}
+                   "img_cov": round(cov, 3), "need_ocr": need_ocr, "rotated": rotated[i], "scrambled": scrambled}
             f.write(json.dumps(rec, ensure_ascii=False) + "\n")
     tmp.replace(dst)
     print(f"[ok] {manual.id}: {doc.page_count} стр., колонтитулов {len(bp)}, кандидатов на OCR {n_ocr}")

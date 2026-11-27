@@ -24,6 +24,7 @@ class Manual:
     engines: tuple[str, ...]
     pages: int
     note: str = ""
+    sha256: str = ""   # контрольная сумма PDF, по которому собрана база: scripts/fetch_materials.py сверяет издание
 
     @property
     def path(self) -> Path:

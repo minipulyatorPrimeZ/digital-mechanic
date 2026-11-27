@@ -7,7 +7,10 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
+import os
 import threading
+import time
+from collections import defaultdict, deque
 from pathlib import Path
 
 import pymupdf
@@ -29,6 +32,28 @@ log = logging.getLogger("app")
 
 app = FastAPI(title="Цифровой механик", version="1.0")
 STATIC = ROOT / "app" / "static"
+
+# Публичный стенд: ограничение частоты запросов к LLM с одного адреса (RATE_LIMIT_PER_10MIN, 0 — без ограничения),
+# чтобы случайный бот не исчерпал лимит ключа LLM. Адрес клиента за https-прокси берёт uvicorn (proxy headers).
+_RATE = int(os.getenv("RATE_LIMIT_PER_10MIN", "0") or 0)
+_RATE_PATHS = ("/api/chat", "/api/photo", "/api/recognize_plate")
+_hits: dict[str, deque] = defaultdict(deque)
+
+
+@app.middleware("http")
+async def _rate_limit(request: Request, call_next):
+    if _RATE and request.method == "POST" and request.url.path in _RATE_PATHS:
+        ip = request.client.host if request.client else "?"
+        now, q = time.time(), _hits[ip]
+        while q and now - q[0] > 600:
+            q.popleft()
+        if len(q) >= _RATE:
+            msg = "Слишком много запросов с этого адреса — подождите несколько минут и повторите."
+            if request.url.path == "/api/chat":
+                return Response(msg, status_code=429, media_type="text/plain; charset=utf-8")
+            return JSONResponse({"error": msg}, status_code=429)
+        q.append(now)
+    return await call_next(request)
 
 
 @app.on_event("startup")
