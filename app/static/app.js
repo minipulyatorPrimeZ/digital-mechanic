@@ -753,7 +753,7 @@ async function loadFleet() {
       <span class="bar ${r.category}"></span>
       <span><b>${esc(r.vehicle_id)}</b> <span class="muted">· ${esc(r.garage_no)} · ${esc(r.title)}</span>
         <small>${esc(r.engine_model)} · ${esc(r.session_id)} от ${esc(r.date)}</small>
-        <div class="reason">${r.category === "quarantine" ? "🔴" : r.category === "attention" ? "🟡" : "🟢"} ${esc(r.reason)}${r.urgency && r.category !== "quarantine" ? ` · приоритет ${URG_RU[r.urgency]}` : ""}${r.needs_inspection ? " · проверить осмотром" : ""}</div>
+        <div class="reason">${r.category === "quarantine" ? "🔴" : r.category === "attention" ? "🟡" : "🟢"} ${esc(r.reason)}${r.urgency && r.category !== "quarantine" ? ` · приоритет ${URG_RU[r.urgency]}` : ""}${r.needs_rerecord ? " · повторить запись" : r.needs_inspection ? " · проверить осмотром" : ""}</div>
         ${r.trend ? `<small>${esc(r.trend)}</small>` : ""}
         ${r.ticket ? `<span class="tkt">заявка ${esc(r.ticket)}</span>` : ""}
       </span>

@@ -123,6 +123,7 @@ def fleet():
                      "code": a["code"], "fault": a["title"], "score": a["score"], "confidence": a["confidence"],
                      "category": a["fleet_category"], "reason": a["fleet_reason"], "urgency": a["urgency"],
                      "reliability": a["reliability"], "needs_inspection": a["needs_inspection"],
+                     "needs_rerecord": a.get("needs_rerecord", False),
                      "applicability": (a.get("applicability") or {}).get("status"),
                      "trend": a["trend"]["text"], "ticket": a["ticket"],
                      "spark": [p["score"] for p in a["trend"]["points"]],

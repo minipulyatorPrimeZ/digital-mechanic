@@ -18,8 +18,8 @@ def briefing(rows: list[dict], sent_tickets: int) -> str:
     att = [r for r in rows if r["category"] == "attention"]
     ok = [r for r in rows if r["category"] == "ok"]
     crit = [r for r in q if "критичный узел" in (r.get("reason") or "")]
-    rerec = [r for r in att if r["status"] == "check_failed"]
-    insp = [r for r in att if r.get("needs_inspection")]
+    rerec = [r for r in att if r["status"] == "check_failed" or r.get("needs_rerecord")]
+    insp = [r for r in att if r.get("needs_inspection") and not r.get("needs_rerecord")]
     absent = [r for r in att if r.get("applicability") == "absent"]
     rest = len(att) - len(rerec) - len(insp) - len(absent)
     parts = [f"Сводка на {date.today():%d.%m.%Y}: в парке {_num(len(rows), 'машина', 'машины', 'машин')}."]

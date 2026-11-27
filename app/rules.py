@@ -93,8 +93,10 @@ PRIORITY_ACTION = {
     "medium": "Приоритет средний: дефектовка на ближайшем ТО, машина работает под наблюдением.",
     "low": "Приоритет низкий: машина работает, узел проверяется при следующей проверке.",
 }
-# Пороги достоверности результата ML (показываются механику в карточке и описаны в README)
-CONF_LOW, CONF_MEDIUM = 0.60, 0.75
+# Пороги достоверности результата ML (показываются механику в карточке и описаны в README).
+# Ниже CONF_RERECORD результат ненадёжен: сначала повторить запись (совет заказчика на встрече 27.11 для 0,48;
+# порог 0,50 заказчик назвал допустимым в чате 26.11). От CONF_RERECORD до CONF_LOW — осмотр без перезаписи.
+CONF_RERECORD, CONF_LOW, CONF_MEDIUM = 0.50, 0.60, 0.75
 
 RERECORD_TIPS = [
     (r"не\s+слыш|шум", "Уберите посторонний шум у поста (компрессор, соседние машины, открытые ворота), "
@@ -142,6 +144,7 @@ class Assessment:
     actions: list = field(default_factory=list)
     can_ticket: bool = False
     needs_inspection: bool = False   # низкая уверенность ML: заявка только после подтверждения осмотром
+    needs_rerecord: bool = False     # уверенность ниже CONF_RERECORD: сначала повторить запись
     inspection: dict = field(default_factory=dict)
     ticket_block: str | None = None
     fleet_category: str = "ok"
@@ -163,7 +166,9 @@ def _reliability(signal: str, conf: float | None) -> tuple[str, list[str]]:
     notes = []
     if signal == "warning":
         notes.append("запись с помехами — уверенность модели снижена")
-    if conf is not None and conf < CONF_LOW:
+    if conf is not None and conf < CONF_RERECORD:
+        notes.append(f"уверенность модели {conf:.2f} ниже порога {CONF_RERECORD:.2f} — нужна повторная запись")
+    elif conf is not None and conf < CONF_LOW:
         notes.append(f"низкая уверенность модели {conf:.2f} (порог {CONF_LOW:.2f})")
     if notes:
         return "low", notes
@@ -354,6 +359,23 @@ def assess(result: dict, vehicle: Vehicle, existing_ticket: dict | None = None,
             a.reliability_notes.append(f"неисправность подтверждена осмотром механика {_fmt_date(insp.get('at'))}")
             a.actions.insert(0, "Осмотр подтвердил неисправность — оформите заявку на дефектовку.")
             a.fleet_reason += " — подтверждено осмотром"
+        elif a.confidence is not None and a.confidence < CONF_RERECORD:
+            # Результат ненадёжен: сначала повторная запись. Перезаписать нельзя — осмотр; заявка только после
+            # сознательного подтверждения механиком (разъяснение заказчика 26.11).
+            a.level = "warn"
+            a.needs_inspection = True
+            a.needs_rerecord = True
+            a.headline = (f"Отклонение: {a.title} — уверенность {a.confidence:.2f} ниже порога "
+                          f"{CONF_RERECORD:.2f}: повторите запись")
+            a.actions = [f"Повторите запись: уверенность модели {a.confidence:.2f} ниже порога {CONF_RERECORD:.2f}, "
+                         f"по такой записи заявка не оформляется."]
+            if base == "high":
+                a.actions.append("Узел критичный: до повторной записи — осмотр перед выпуском в рейс.")
+            a.actions.append("Перезаписать сейчас нельзя — проверьте узел на машине по шагам ниже. Подтвердилось — "
+                             "отметьте «Подтверждаю», заявка оформляется по результату осмотра; не подтвердилось — "
+                             "машина возвращается в рейс.")
+            a.fleet_category = "attention"
+            a.fleet_reason = f"{a.code} {a.title}: повторить запись — уверенность ML {a.confidence:.2f}"
         else:
             a.level = "warn"
             a.needs_inspection = True

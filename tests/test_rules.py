@@ -77,8 +77,9 @@ def test_every_session_assessed():
 
 
 def test_low_reliability_means_inspection_not_rerecord():
-    # разъяснение заказчика: при низкой уверенности новая запись не нужна — механик проверяет узел на машине
-    a = _a("M739BA198", "S-0103")
+    # разъяснение заказчика: при низкой уверенности (0,50–0,60) новая запись не нужна — механик проверяет узел;
+    # ниже 0,50 — сначала повторная запись (встреча 27.11), см. test_confidence_below_050_asks_to_rerecord_first
+    a = _a("O263CH47", "S-0028")
     assert a.needs_inspection and a.can_ticket and a.level == "warn"
     assert not any("повторите запись" in x.lower() for x in a.actions)
     assert any("повторная запись не нужна" in x for x in a.actions)
@@ -92,3 +93,13 @@ def test_inspection_result_changes_verdict():
     assert any("подтверждена осмотром" in n for n in ok.reliability_notes)
     no = assess(s, v, inspection={"result": "not_confirmed", "at": "2026-11-26T10:00:00"})
     assert not no.can_ticket and no.fleet_category == "ok" and "не подтвердилось" in no.headline
+
+
+def test_confidence_below_050_asks_to_rerecord_first():
+    # встреча 27.11: при уверенности 0,48 — повторить запись; чат 26.11: порог 0,50 допустим, заявка с
+    # предупреждением — только после сознательного подтверждения механика (осмотр)
+    a = _a("M739BA198", "S-0103")
+    assert a.confidence < 0.50 and a.needs_rerecord and a.needs_inspection
+    assert "повторите запись" in a.headline.lower() and a.actions[0].startswith("Повторите запись")
+    b = _a("O263CH47", "S-0028")  # 0,58 — осмотр без перезаписи
+    assert b.needs_inspection and not b.needs_rerecord
