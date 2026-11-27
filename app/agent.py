@@ -15,7 +15,7 @@ import uuid
 from dataclasses import dataclass, field
 from typing import Iterator
 
-from app import audit, clients, journal, llm, tickets
+from app import audit, clients, escalation, journal, llm, tickets
 from app.fleet import Vehicle, get_vehicle
 from app.kb.conflicts import Conflict, conflicts_for
 from app.kb.manuals import load_manuals, manuals_for_engine
@@ -611,8 +611,14 @@ def _final_event(chat: ChatSession, text: str) -> dict:
         if m:
             sources.append({"doc": d, "page": p, "short": m.short, "manual": m.code,
                             "section": (info or {}).get("section", "")})
+    # нет ответа в руководствах — сигнал администратору (встреча с заказчиком 27.11), механик видит отметку
+    escalated = False
+    if escalation.is_kb_gap(chat.turn_question, clean):
+        escalation.escalate(chat.vehicle.vehicle_id, chat.engine, chat.session_id, chat.turn_question, clean,
+                            parse_refs(clean), chat.chat_id)
+        escalated = True
     return {"type": "message_done", "text": clean, "verification": report, "sources": sources,
-            "conflicts": [c.to_dict() for c in conflicts], "suggestions": suggestions(chat)}
+            "conflicts": [c.to_dict() for c in conflicts], "suggestions": suggestions(chat), "escalated": escalated}
 
 
 def suggestions(chat: ChatSession) -> list[str]:

@@ -379,3 +379,8 @@ button.link { background: none; border: 0; padding: 0; color: var(--primary); fo
 @media (min-width: 900px) {
   .feed { padding: 4px 16px 16px; }
 }
+
+/* сигнал администратору: нет ответа в руководствах */
+.msg.bot .escalated { margin-top: 8px; font-size: .82rem; color: var(--muted); border-top: 1px dashed var(--line); padding-top: 6px; }
+.audit-admin { border: 1px solid var(--warn); background: var(--warn-bg); border-radius: 12px; padding: 10px 12px; margin: 8px 0; }
+.audit-admin h4 { margin: 0 0 4px; } .audit-admin ul { margin: 6px 0 0; padding-left: 18px; display: grid; gap: 4px; font-size: .86rem; }

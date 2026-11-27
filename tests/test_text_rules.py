@@ -17,3 +17,18 @@ def test_general_knowledge_block_without_numbers_and_steps():
 
 def test_thousands_joined():
     assert join_thousands("пробег 200 000 км") == "пробег 200000 км"
+
+
+def test_kb_gap_goes_to_admin(monkeypatch, tmp_path):
+    # встреча 27.11: нет ответа в руководствах — честно сказать и подсветить проблему администратору
+    from app import audit, escalation
+
+    monkeypatch.setenv("AUDIT_DB", str(tmp_path / "a.db"))
+    assert escalation.is_kb_gap("Как заменить сажевый фильтр?",
+                                "В руководствах на ЯМЗ-236М2 этого нет: сажевого фильтра на этом двигателе нет.")
+    assert not escalation.is_kb_gap("Получить результат диагностики (проверка S-0009)", "В руководствах на ЯМЗ этого нет")
+    assert not escalation.is_kb_gap("Какой зазор клапанов?", "Зазор 0,25–0,30 мм [[yamz236_re:31]].")
+    escalation.escalate("B418HK98", "ЯМЗ-236М2", "S-0009", "Как заменить сажевый фильтр?",
+                        "В руководствах на ЯМЗ-236М2 этого нет [[yamz236_re:52]]", [("yamz236_re", 52)], "c1")
+    r = audit.recent(5)[0]
+    assert r["kind"] == "escalation" and r["detail"]["nearest"] == ["yamz236_re:52"] and "[[" not in r["detail"]["answer"]

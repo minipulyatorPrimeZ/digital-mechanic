@@ -351,7 +351,8 @@ function handleEvent(ev, turn) {
     case "message_done": {
       finishSteps(turn);
       if (!turn.bubble) turn.bubble = addEl("", "msg bot");
-      turn.bubble.innerHTML = md(ev.text) + conflictsBlock(ev.conflicts) + sourcesBlock(ev.sources) + verifyBadge(ev.verification);
+      turn.bubble.innerHTML = md(ev.text) + conflictsBlock(ev.conflicts) + sourcesBlock(ev.sources) + verifyBadge(ev.verification)
+        + (ev.escalated ? `<div class="escalated">📨 Вопрос передан администратору системы: ответа на него в руководствах нет. Администратор уточнит у производителя и дополнит базу знаний.</div>` : "");
       addCrops(turn.bubble);
       markGeneral(turn.bubble);
       bindRefs(turn.bubble);
@@ -1081,7 +1082,7 @@ async function loadDocAudit() {
 }
 
 // ---------------------------------------------------------------- журнал (аудит)
-const KIND_RU = { diagnose: "🔧 Диагностика", question: "💬 Вопрос", ticket_sent: "📝 Заявка отправлена", inspection: "🔍 Осмотр", plate: "📷 Госномер", consent: "✅ Согласие 152-ФЗ", feedback: "👍👎 Оценка ответа", photo: "📸 Фото дефекта" };
+const KIND_RU = { diagnose: "🔧 Диагностика", question: "💬 Вопрос", ticket_sent: "📝 Заявка отправлена", inspection: "🔍 Осмотр", plate: "📷 Госномер", consent: "✅ Согласие 152-ФЗ", feedback: "👍👎 Оценка ответа", photo: "📸 Фото дефекта", escalation: "📨 Передано администратору" };
 async function loadAudit() {
   let j;
   try { j = await api("/api/audit?limit=150"); } catch (e) { $("#audit-list").innerHTML = `⚠️ ${esc(e.message)}`; return; }
@@ -1093,12 +1094,20 @@ async function loadAudit() {
     [usd(s.avg_cost_usd), "стоимость ответа"], [usd(s.avg_cycle_cost_usd), "цикл: проверка + вопросы + заявка"],
     [`👍 ${s.feedback_up || 0} · 👎 ${s.feedback_down || 0}`, "оценки механиков"],
   ].map(([b, t]) => `<div><b>${esc(b)}</b><span>${esc(t)}</span></div>`).join("");
+  // очередь администратора (встреча с заказчиком 27.11): вопросы без ответа в руководствах и ответы с 👎 —
+  // администратор уточняет у производителя или авторов руководства и дополняет базу знаний
+  const adm = j.rows.filter((r) => r.kind === "escalation" || (r.kind === "feedback" && r.detail?.rating === "down"));
+  $("#audit-admin").hidden = !adm.length;
+  $("#audit-admin").innerHTML = `<h4>📨 Для администратора — ${adm.length}</h4>
+    <p class="muted">Вопросы без ответа в руководствах и ответы, отмеченные механиком 👎. Сигнал уходит автоматически
+    (журнал; вебхук или Telegram, если настроены) — механик не остаётся с зависшим вопросом.</p>
+    <ul>${adm.slice(0, 12).map((r) => `<li><span class="muted">${esc(new Date(r.ts).toLocaleString("ru-RU", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" }))} · ${esc(r.vehicle_id || "")}${r.detail?.engine ? " · " + esc(r.detail.engine) : ""}</span> ${r.kind === "escalation" ? "нет в руководствах" : "👎"}: «${esc((r.detail?.question || r.detail?.comment || r.detail?.answer || "").slice(0, 160))}»</li>`).join("")}</ul>`;
   $("#audit-list").innerHTML = j.rows.map((r) => {
     const t = new Date(r.ts).toLocaleString("ru-RU", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" });
     const v = r.verification;
     const ver = v && v.refs_total != null ? ` · 🛡 ссылки ${v.refs_ok}/${v.refs_total}, числа ${(v.numbers_checked || 0) - (v.numbers_unverified || []).length}/${v.numbers_checked || 0}` : "";
     const tok = r.llm_calls ? ` · ${r.prompt_tokens + r.completion_tokens} ток. · $${r.cost_usd.toFixed(4)}` : "";
-    const q = r.question || (r.detail ? (r.detail.summary || JSON.stringify(r.detail.ticket_id || r.detail.result || r.detail.plate || r.detail.draft_id || "")) : "");
+    const q = r.question || (r.detail ? (r.detail.summary || r.detail.question || JSON.stringify(r.detail.ticket_id || r.detail.result || r.detail.plate || r.detail.draft_id || "")) : "");
     const shot = r.kind === "photo" && r.detail && r.detail.url ? `<img class="a-shot" src="${esc(r.detail.url)}" alt="Фото дефекта" loading="lazy">` : "";
     const tools = (r.tools || []).map((x) => `${x.label}${x.pages && x.pages.length ? " [" + x.pages.slice(0, 4).join(", ") + "]" : ""}`).join(" → ");
     const conf = r.conflicts && r.conflicts.length ? ` · ⚠ противоречие ${r.conflicts.join(", ")}` : "";
