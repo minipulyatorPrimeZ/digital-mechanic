@@ -399,3 +399,11 @@ button.link { background: none; border: 0; padding: 0; color: var(--primary); fo
 .v-next .vn-btns { display: flex; gap: 8px; flex-wrap: wrap; }
 .v-next .vn-btns button { flex: 1 1 160px; padding: 12px 10px; font-size: 1rem; min-height: 46px; }
 .msg.bot .guide-btn { display: block; width: 100%; margin: 8px 0 10px; }
+
+/* голосовой режим: кнопка «Голосом» рядом с диагностикой, ответ «да/нет», замер с клавиатуры */
+.diag-row { display: flex; gap: 8px; }
+.diag-row #btn-diagnose { flex: 1 1 auto; }
+.diag-row .talk-btn { flex: 0 0 auto; white-space: nowrap; }
+.g-measure { display: flex; gap: 8px; margin: 10px 0; }
+.g-measure input { flex: 1; min-width: 0; font-size: 1.15rem; padding: 12px; border-radius: 12px; border: 1px solid var(--line); background: var(--card); color: var(--ink); }
+#g-ask button { flex: 1 1 auto; }

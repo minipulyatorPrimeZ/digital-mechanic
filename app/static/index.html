@@ -11,7 +11,7 @@
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-title" content="Механик">
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
-  <link rel="stylesheet" href="/static/style.css?v=49">
+  <link rel="stylesheet" href="/static/style.css?v=53">
 </head>
 <body>
   <header class="top">
@@ -42,9 +42,12 @@
           <button id="btn-style" class="ghost small" title="Как отвечать: подробность и язык">⚙️</button>
         </div>
         <div id="history-panel" class="history" hidden></div>
-        <button id="btn-diagnose" class="primary big" disabled>
-          <span>▶</span> Получить результат диагностики
-        </button>
+        <div class="diag-row">
+          <button id="btn-diagnose" class="primary big" disabled>
+            <span>▶</span> Получить результат диагностики
+          </button>
+          <button id="btn-talk" class="ghost big talk-btn" disabled title="Расскажу о проблеме голосом и проведу по шагам">🎧 Голосом</button>
+        </div>
       </div>
 
       <div id="feed" class="feed" aria-live="polite">
@@ -135,6 +138,14 @@
     <div class="g-text" id="g-text"></div>
     <div class="g-heard muted" id="g-heard"></div>
     <div class="g-answer" id="g-answer" hidden></div>
+    <div class="g-measure" id="g-measure" hidden>
+      <input id="g-value" inputmode="decimal" autocomplete="off" placeholder="Сколько намерили, например 0,35">
+      <button class="primary" id="g-save">Записать</button>
+    </div>
+    <div class="g-btns" id="g-ask" hidden>
+      <button class="primary" id="g-yes">✅ Да, веди по шагам</button>
+      <button class="ghost" id="g-no">Нет</button>
+    </div>
     <div class="g-btns" id="g-steps">
       <button class="ghost" id="g-back" title="Назад">◀</button>
       <button class="ghost" id="g-repeat" title="Повторить">🔊</button>
@@ -146,7 +157,7 @@
       <button class="primary" id="g-ticket">📝 Заявка с результатами осмотра</button>
       <button class="ghost" id="g-done">Закрыть</button>
     </div>
-    <div class="g-hint muted">Говорите: «готово», «дальше», «назад», «повтори», «проблема: зазор 0,5…», «стоп» —
+    <div class="g-hint muted" id="g-hint">Говорите: «готово», «дальше», «назад», «повтори», «проблема: зазор 0,5…», «стоп» —
       или спросите по шагу: «какой ключ нужен?»</div>
   </div>
 
@@ -223,7 +234,7 @@
     </div>
   </template>
 
-  <script src="/static/app.js?v=49"></script>
-  <script src="/static/demo.js?v=49"></script>
+  <script src="/static/app.js?v=53"></script>
+  <script src="/static/demo.js?v=53"></script>
 </body>
 </html>

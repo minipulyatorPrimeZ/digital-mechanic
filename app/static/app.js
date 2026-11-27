@@ -109,6 +109,7 @@ async function selectVehicle(id, sessionId) {
   sel.value = state.sessionId;
   $("#session-row").hidden = false;
   $("#btn-diagnose").disabled = false;
+  $("#btn-talk").disabled = false;
   $("#chat-input").disabled = false;
   $("#btn-send").disabled = false;
   $("#feed").innerHTML = "";
@@ -509,11 +510,12 @@ function nextSteps(a) {
   const box = document.createElement("div");
   box.className = "v-next";
   box.innerHTML = `<div class="vn-title">Что делать дальше</div>
-    <ol class="vn-list"><li>Проверьте узел по шагам: агент проведёт голосом и запишет, что вы нашли.</li>
-    <li>Оформите заявку на дефектовку с результатами проверки. В ТОиР она уйдёт только по вашей кнопке.</li></ol>
-    <div class="vn-btns"><button class="primary" data-guide>🎧 Проверить по шагам</button>
+    <ol class="vn-list"><li>Нажмите «Голосом»: агент расскажет, что нашла диагностика, и проведёт по шагам проверки —
+    на шагах с замером спросит, сколько намерили, и сравнит с нормой.</li>
+    <li>После проверки — заявка на дефектовку с вашими результатами. В ТОиР она уйдёт только по вашей кнопке.</li></ol>
+    <div class="vn-btns"><button class="primary" data-guide>🎧 Голосом: расскажи и проведи</button>
     <button class="ghost v-cta">📝 Заявка на дефектовку</button></div>`;
-  $("[data-guide]", box).addEventListener("click", (e) => startGuideFromAnswer(e.currentTarget));
+  $("[data-guide]", box).addEventListener("click", () => startTalk());
   $(".v-cta", box).addEventListener("click", () => requestTicket());
   return box;
 }
@@ -939,6 +941,7 @@ function addGuideButton(bubble, text) {
   const b = document.createElement("button");
   b.className = "primary guide-btn";
   b.textContent = `🎧 Веди меня по шагам (${steps.length})`;
+  b._steps = steps;  // голосовой режим берёт шаги отсюда, не дожидаясь нажатия
   b.addEventListener("click", () => startGuide(steps));
   // сразу под списком шагов, а не в конце ответа после источников: следующее действие механика — на виду
   const key = (s) => s.replace(/\[\[[^\]]*\]\]|\*\*/g, "").replace(/\s+/g, " ").trim().slice(0, 18).toLowerCase();
@@ -1051,39 +1054,231 @@ function asAction(s) {
       || /^(если|при|после|перед|до|в|во|на|с|со|по|для|когда|затем|далее|не|нельзя)$/i.test(first)) return t;
   return "Проверьте: " + (/^[А-ЯЁ][а-яё]/.test(t) ? t.charAt(0).toLowerCase() + t.slice(1) : t);
 }
+// ---------------------------------------------------------------- разговор голосом и пошаговое ведение
+// Сценарий моториста (руки в масле, в цеху шумно): одна кнопка «Голосом» → агент простыми словами рассказывает, что
+// нашла диагностика и насколько это срочно, и спрашивает «Провести вас по шагам?» → «да» → шаги по одному. На шаге
+// с замером спрашивает, сколько получилось, сравнивает с нормой из руководства и записывает; в конце — итог и
+// «Собрать заявку с этими результатами?». Отправка заявки в ТОиР — только кнопкой механика (требование заказчика).
+const YES = /^(да|ага|давай|веди|проведи|поехали|начина|конечно|хорошо|ок|окей|угу|можно)/i;
+const NO = /^(нет|не надо|не нужно|потом|позже|отмена|не сейчас)/i;
+const QUESTION = /^(как|какой|какая|какие|каким|где|что|чем|сколько|зачем|почему|можно ли|а\s)/i;
+async function waitVerdict(ms = 25000) {
+  const t0 = Date.now();
+  while (Date.now() - t0 < ms) {
+    const a = state.lastAssessment;
+    if (a && a.session_id === state.sessionId && a.vehicle_id === state.vehicle?.vehicle_id) return a;
+    await new Promise((r) => setTimeout(r, 300));
+  }
+  return null;
+}
+async function startTalk() {
+  if (!state.vehicle) return;
+  let a = state.lastAssessment;
+  if (!a || a.session_id !== state.sessionId || a.vehicle_id !== state.vehicle.vehicle_id) {
+    if (!state.busy) diagnose();
+    a = await waitVerdict();
+  }
+  if (a) openTalk(a);
+}
+// рассказ о проблеме для слуха: что услышала диагностика, какой узел, насколько срочно, чем грозит — без цифр
+// anomaly_score и значков
+function talkIntro(a) {
+  if (a.status !== "anomaly" || a.applicability?.status === "absent") return verdictSpeech(a, {});
+  const low = (s) => (s || "").charAt(0).toLowerCase() + (s || "").slice(1);
+  const parts = [`Машина ${plateRu(a.vehicle_id)}, двигатель ${a.engine}.`];
+  if (a.description) parts.push(`Диагностика услышала: ${low(a.description).replace(/\.\s*$/, "")}.`);
+  parts.push(a.system ? `Похоже на неисправность узла: ${a.system}.` : `Тип отклонения: ${low(a.title)}.`);
+  const urg = { high: "Это срочно: до выпуска в рейс нужна дефектовка.",
+    medium: "Дефектовку можно запланировать на ближайшее ТО, машина пока работает под наблюдением.",
+    low: "Машина может работать, узел проверим на следующей проверке." }[a.urgency];
+  if (urg) parts.push(urg);
+  if (a.trend?.direction === "rising") parts.push("Оценка растёт от проверки к проверке.");
+  if (a.risk) parts.push(`Чем грозит, по оценке системы: ${low(a.risk).replace(/\.\s*$/, "")}.`);
+  if (a.needs_rerecord) parts.push("Уверенность диагностики низкая: лучше повторить запись. Если перезаписать нельзя, проверим узел на машине.");
+  else if (a.needs_inspection) parts.push("Уверенность диагностики снижена, поэтому сначала проверим узел на машине, а вы скажете, подтвердилось ли.");
+  return parts.join(" ");
+}
+function openTalk(a) {
+  stopSpeech();
+  stopListening();
+  Object.assign(guide, { active: true, phase: "intro", steps: [], i: 0, results: [], waitingAnswer: false, expectValue: false, ranges: [], pending: null });
+  const canGuide = a.status === "anomaly" && a.applicability?.status !== "absent";
+  const ask = canGuide ? " Провести вас по шагам проверки?" : "";
+  const intro = talkIntro(a);
+  $("#guide").hidden = false;
+  $("#g-count").textContent = "🎧 Голосом";
+  $("#g-progress").innerHTML = "";
+  $("#g-text").textContent = intro + ask;
+  $("#g-heard").textContent = "";
+  $("#g-answer").hidden = true;
+  $("#g-measure").hidden = true;
+  $("#g-steps").hidden = true;
+  $("#g-ask").hidden = !canGuide;
+  $("#g-final").hidden = canGuide;
+  $("#g-ticket").hidden = true;
+  $("#g-hint").textContent = canGuide ? "Скажите «да» — начнём, «нет» — закрою. Можно сразу задать вопрос." : "";
+  speakThen(intro + ask, canGuide ? listen : null);
+}
+async function beginSteps() {
+  stopListening();
+  $("#g-ask").hidden = true;
+  const ready = () => { const b = [...$$("#feed .guide-btn")].pop(); return b && b._steps; };
+  if (!ready()) {
+    $("#g-text").textContent = "Секунду, готовлю шаги проверки по руководству…";
+    speakThen("Секунду, готовлю шаги проверки.", null);
+    let asked = false;  // в ответе агента нет шагов — один раз просим их
+    for (let i = 0; i < 180 && !ready() && guide.active; i++) {
+      if (!state.busy && i > 4 && !asked) { asked = true; send("Как проверить узел по шагам?"); }
+      await new Promise((r) => setTimeout(r, 500));
+    }
+  }
+  if (!guide.active) return;
+  const steps = ready();
+  if (!steps) { speakThen("Не получилось собрать шаги. Задайте вопрос — отвечу по руководству.", closeGuide); return; }
+  startGuide(steps);
+}
 function startGuide(steps) {
   steps = steps.map(asAction);
-  Object.assign(guide, { active: true, steps, i: 0, results: steps.map(() => ({ status: "", note: "" })), waitingAnswer: false });
+  Object.assign(guide, { active: true, phase: "steps", steps, i: 0, results: steps.map(() => ({ status: "", note: "" })),
+    waitingAnswer: false, expectValue: false, ranges: [], pending: null });
   $("#guide").hidden = false;
+  $("#g-ask").hidden = true;
+  $("#g-final").hidden = true;
+  $("#g-steps").hidden = false;
+  $("#g-ticket").hidden = false;
+  $("#g-heard").textContent = "";
   // вступление один раз: сколько шагов и как отвечать — механик слышит правила, прежде чем взяться за ключ
   const n = steps.length;
   const word = n % 10 === 1 && n % 100 !== 11 ? "шаг" : n % 10 >= 2 && n % 10 <= 4 && (n % 100 < 12 || n % 100 > 14) ? "шага" : "шагов";
-  showStep(`Проверяем по шагам, всего ${n} ${word}. После каждого скажите «готово», или «проблема» и что нашли. Можно задать вопрос.`);
+  showStep(`Проверяем по шагам, всего ${n} ${word}. После каждого скажите «готово». Если нужно что-то замерить, я спрошу, `
+    + `сколько получилось. Что-то не так — скажите «проблема» и что нашли.`);
 }
 const ORD = ["первый", "второй", "третий", "четвёртый", "пятый", "шестой", "седьмой", "восьмой", "девятый", "десятый"];
+// Замер на шаге: в тексте шага норма с единицей (мм, кПа, °С, об/мин) и слово про измерение — спрашиваем число и
+// сравниваем с нормой. Моменты затяжки (Н·м) — не замер: затянули — «готово».
+const MEAS_UNIT = "(мм|кПа|МПа|кгс\\s*\\/\\s*см\\s*(?:2|²)|°\\s*С|°C|об\\s*\\/\\s*мин|мин-1|%)";
+const MEAS_WORD = /(замер|измер|щуп|манометр|зазор|давлен|прогиб|люфт|биени|компресс|температур|частот|диаметр|износ|оборот)/i;
+const num = (x) => parseFloat(String(x).replace(",", "."));
+function stepRanges(step) {
+  const t = (step || "").replace(/\[\[[^\]]*\]\]/g, "").replace(/📄[^.;]*?с\.\s*\d+/g, "");
+  const out = [];
+  for (const m of t.matchAll(new RegExp(`(?:от\\s+)?(\\d+(?:[.,]\\d+)?)\\s*(?:–|—|-|…|\\.\\.\\.|до)\\s*(\\d+(?:[.,]\\d+)?)\\s*${MEAS_UNIT}`, "g"))) {
+    out.push({ lo: num(m[1]), hi: num(m[2]), loS: m[1], hiS: m[2], unit: m[3].replace(/\s+/g, "") });
+  }
+  for (const m of t.matchAll(new RegExp(`не\\s+(менее|более|ниже|выше)\\s+(\\d+(?:[.,]\\d+)?)\\s*${MEAS_UNIT}`, "g"))) {
+    const v = num(m[2]), atLeast = /менее|ниже/.test(m[1]);
+    out.push({ lo: atLeast ? v : -Infinity, hi: atLeast ? Infinity : v, loS: m[2], hiS: m[2], unit: m[3].replace(/\s+/g, "") });
+  }
+  if (!out.length) {  // «щуп 0,25 мм входит… 0,30 мм — с усилием»: два значения одной единицы — границы нормы
+    const vals = [...t.matchAll(new RegExp(`(\\d+(?:[.,]\\d+)?)\\s*${MEAS_UNIT}`, "g"))].map((m) => ({ v: num(m[1]), s: m[1], u: m[2].replace(/\s+/g, "") }));
+    if (vals.length >= 2 && vals[0].u === vals[1].u && vals[0].v !== vals[1].v) {
+      const [a, b] = vals[0].v < vals[1].v ? [vals[0], vals[1]] : [vals[1], vals[0]];
+      out.push({ lo: a.v, hi: b.v, loS: a.s, hiS: b.s, unit: a.u });
+    }
+  }
+  return out;
+}
+function measureOf(step) {
+  const r = stepRanges(step);
+  return r.length && MEAS_WORD.test(step) ? r : null;
+}
+function pickRange(v, ranges) {
+  return ranges.find((r) => v >= (isFinite(r.lo) ? r.lo / 5 : -Infinity) && v <= (isFinite(r.hi) ? r.hi * 5 : Infinity)) || ranges[0];
+}
+// число из речи или с клавиатуры: «0,35», «ноль тридцать пять» («0 35»), «35 сотых»; «тридцать пять» при норме
+// 0,25–0,30 мм — это 0,35 (механики называют зазор в сотых)
+// распознавание речи может вернуть число словами: «ноль тридцать пять», «четыреста пятьдесят» → цифры
+const RU_NUM = { ноль: 0, нуль: 0, один: 1, одна: 1, одну: 1, два: 2, две: 2, три: 3, четыре: 4, пять: 5, шесть: 6, семь: 7,
+  восемь: 8, девять: 9, десять: 10, одиннадцать: 11, двенадцать: 12, тринадцать: 13, четырнадцать: 14, пятнадцать: 15,
+  шестнадцать: 16, семнадцать: 17, восемнадцать: 18, девятнадцать: 19, двадцать: 20, тридцать: 30, сорок: 40, пятьдесят: 50,
+  шестьдесят: 60, семьдесят: 70, восемьдесят: 80, девяносто: 90, сто: 100, двести: 200, триста: 300, четыреста: 400,
+  пятьсот: 500, шестьсот: 600, семьсот: 700, восемьсот: 800, девятьсот: 900 };
+function ruNum(s) {
+  const out = [];
+  let acc = null, last = 0;
+  const flush = () => { if (acc != null) out.push(String(acc)); acc = null; last = 0; };
+  for (const w of s.split(/\s+/)) {
+    const k = w.replace(/[.,!?;:]/g, "");
+    if (!(k in RU_NUM)) { flush(); out.push(w); continue; }
+    const v = RU_NUM[k];
+    if (v === 0) { flush(); out.push("0"); continue; }
+    // сотни > десятки > единицы: «тридцать пять» = 35; после единиц или «-надцати» начинается новое число
+    if (acc != null && v < last && last >= 20) { acc += v; last = v; } else { flush(); acc = v; last = v; }
+  }
+  flush();
+  return out.join(" ");
+}
+function readMeasure(text, ranges) {
+  const s = ruNum((text || "").toLowerCase().replace(/\s+и\s+/g, " "));
+  let v = null, m;
+  if ((m = s.match(/(\d+)\s*цел\S*\s*(\d+)\s*(десят|сот|тысяч)/))) v = num(m[1]) + num(m[2]) / { десят: 10, сот: 100, тысяч: 1000 }[m[3]];
+  else if ((m = s.match(/(\d+)\s*[,.]\s*(\d+)/))) v = num(`${m[1]}.${m[2]}`);
+  else if ((m = s.match(/(?:^|\D)0\s+(\d{1,3})(?!\d)/))) v = num(`0.${m[1]}`);
+  else if ((m = s.match(/\d+/))) {
+    v = num(m[0]);
+    if (/сот/.test(s)) v /= 100; else if (/десят/.test(s)) v /= 10; else if (/тысяч/.test(s)) v /= 1000;
+    if (/с\s+половин/.test(s)) v += 0.5;
+  }
+  if (v == null || isNaN(v) || !ranges.length) return null;
+  let r = pickRange(v, ranges);
+  if (r && isFinite(r.hi) && r.hi < 1 && v >= 1 && v < 100) { v /= 100; r = pickRange(v, ranges); }
+  return r ? { v, r } : null;
+}
+const f3 = (x) => String(+x.toFixed(3)).replace(".", ",");
+function recordMeasure({ v, r }) {
+  const u = r.unit;
+  const lo = r.loS || f3(r.lo), hi = r.hiS || f3(r.hi);  // норма — как записана в руководстве (0,30, а не 0,3)
+  const norm = isFinite(r.lo) && isFinite(r.hi) ? `${lo}–${hi} ${u}` : isFinite(r.lo) ? `не менее ${lo} ${u}` : `не более ${hi} ${u}`;
+  let status = "done", say;
+  if (v > r.hi) { status = "issue"; say = `${f3(v)} ${u} — больше нормы на ${f3(v - r.hi)}. Норма ${norm}. Записал как отклонение.`; }
+  else if (v < r.lo) { status = "issue"; say = `${f3(v)} ${u} — меньше нормы на ${f3(r.lo - v)}. Норма ${norm}. Записал как отклонение.`; }
+  else say = `${f3(v)} ${u} — в норме. Записал.`;
+  mark(status, `намерено ${f3(v)} ${u} при норме ${norm}`, say);
+}
 function showStep(intro = "") {
-  const n = guide.steps.length, i = guide.i;
+  const n = guide.steps.length, i = guide.i, step = guide.steps[i];
+  const meas = measureOf(step);
+  guide.expectValue = !!meas;
+  guide.ranges = meas || [];
   $("#g-count").textContent = `Шаг ${i + 1} из ${n}`;
-  $("#g-text").innerHTML = inline(esc(guide.steps[i]));
+  $("#g-heard").textContent = "";
+  $("#g-text").innerHTML = inline(esc(step));
   bindRefs($("#g-text"));
   $("#g-answer").hidden = true;
+  $("#g-measure").hidden = !meas;
+  $("#g-value").value = "";
+  $("#g-hint").textContent = meas
+    ? "Скажите, сколько намерили, — например «ноль тридцать пять», — или впишите число. Не так — «проблема: …»."
+    : "Скажите «готово», когда сделаете. Не так — «проблема: …». Можно спросить: «какой ключ нужен?»";
   $("#g-progress").innerHTML = guide.results.map((r, k) => `<span class="${k === i ? "cur" : ""} ${r.status}"></span>`).join("");
-  speakThen(`${intro ? intro + " " : ""}Шаг ${ORD[i] || i + 1}. ${guide.steps[i]}`, listen);
+  speakThen(`${intro ? intro + " " : ""}Шаг ${ORD[i] || i + 1}. ${step}${meas ? " Сколько получилось?" : ""}`, listen);
 }
-function mark(status, note = "") {
+function mark(status, note = "", say = "") {
+  // результат шага ещё озвучивается, а механик уже жмёт «Готово» — шаг записан, просто идём дальше (без перезаписи)
+  if (guide.pending) { const go = guide.pending; guide.pending = null; stopSpeech(); go(); return; }
   guide.results[guide.i] = { status, note };
-  if (guide.i < guide.steps.length - 1) { guide.i += 1; showStep(); } else finishGuide();
+  guide.expectValue = false;
+  $("#g-measure").hidden = true;
+  const go = () => { guide.pending = null; if (guide.i < guide.steps.length - 1) { guide.i += 1; showStep(); } else finishGuide(); };
+  if (say) {
+    guide.pending = go;
+    stopListening();
+    $("#g-heard").textContent = "📝 " + say;
+    speakThen(say, () => { if (guide.pending === go) go(); });
+  } else go();
 }
 function finishGuide() {
   stopListening();
+  guide.phase = "final";
   const issues = guide.results.map((r, k) => ({ ...r, k })).filter((r) => r.status === "issue");
-  const done = guide.results.filter((r) => r.status === "done").length;
-  const summary = `Выполнено шагов: ${done} из ${guide.steps.length}.` + (issues.length
+  const done = guide.results.filter((r) => r.status === "done" || r.status === "issue").length;  // проверен, даже если нашлось отклонение
+  const summary = `Проверено шагов: ${done} из ${guide.steps.length}.` + (issues.length
     ? " Найдено: " + issues.map((r) => `шаг ${r.k + 1} — ${r.note || "отклонение"}`).join("; ") + "." : " Отклонений по шагам не найдено.");
   $("#g-count").textContent = "Осмотр закончен";
   $("#g-text").textContent = summary;
   $("#g-progress").innerHTML = guide.results.map((r) => `<span class="${r.status}"></span>`).join("");
   $("#g-answer").hidden = true;
+  $("#g-measure").hidden = true;
   $("#g-final").hidden = false;
   $("#g-steps").hidden = true;
   guide.summary = summary;
@@ -1091,16 +1286,25 @@ function finishGuide() {
   // низкая уверенность ML и осмотр ничего не нашёл — предлагаем «не подтвердилось», а не заявку
   const a = currentAssessmentHint();
   const noFault = !issues.length && a && a.needs_inspection;
+  $("#g-ticket").hidden = false;
   $("#g-ticket").textContent = noFault ? "↩ Не подтвердилось — машина в рейс" : "📝 Заявка с результатами осмотра";
   guide.noFault = noFault;
-  speakThen(summary + (issues.length ? " Скажите «заявка», чтобы оформить её с результатами осмотра." : ""), issues.length ? listen : null);
+  const ask = noFault ? " Неисправность не подтвердилась. Отметить, что машина возвращается в рейс?"
+    : issues.length ? " Собрать заявку на дефектовку с этими результатами?"
+      : " Собрать заявку на дефектовку по результату диагностики?";
+  $("#g-hint").textContent = "Скажите «да» — соберу заявку (отправка — вашей кнопкой на экране), «нет» — закрою.";
+  speakThen(summary + ask, listen);
 }
 function closeGuide() {
   stopListening();
   stopSpeech();
   guide.active = false;
+  guide.phase = "";
+  guide.pending = null;
   $("#guide").hidden = true;
   $("#g-final").hidden = true;
+  $("#g-ask").hidden = true;
+  $("#g-measure").hidden = true;
   $("#g-steps").hidden = false;
 }
 async function guideTicket() {
@@ -1113,6 +1317,7 @@ async function guideTicket() {
       onInspection("not_confirmed", null, null);
     } catch { /* не сохранилось — механик отметит кнопкой в карточке */ }
     closeGuide();
+    speak("Отметил: не подтвердилось. Машина возвращается в рейс.");
     return;
   }
   if (a && a.needs_inspection && guide.issues.length) {
@@ -1124,6 +1329,7 @@ async function guideTicket() {
   }
   closeGuide();
   requestTicket(note);
+  speak("Собираю заявку с результатами осмотра. Проверьте её на экране и нажмите «Отправить в ТОиР».");
 }
 function currentAssessmentHint() { return state.lastAssessment || null; }
 function guideHearAnswer(text) {
@@ -1132,27 +1338,54 @@ function guideHearAnswer(text) {
   $("#g-answer").hidden = false;
   $("#g-answer").innerHTML = md(text);
   bindRefs($("#g-answer"));
-  speakThen(text.split("\n").slice(0, 6).join(". "), listen);
+  // ответ на вопрос, а потом — туда, где остановились: на вступлении снова спрашиваем, вести ли по шагам
+  const back = guide.phase === "intro" ? " Провести вас по шагам проверки?" : guide.expectValue ? " Сколько получилось на этом шаге?" : "";
+  speakThen(text.split("\n").slice(0, 6).join(". ") + back, listen);
+}
+function askAgent(t) {
+  guide.waitingAnswer = true;
+  $("#g-answer").hidden = false;
+  $("#g-answer").innerHTML = `<span class="spinner"></span> ${esc(t)}`;
+  const ctx = guide.phase === "steps" ? ` (шаг: ${guide.steps[guide.i].replace(/\[\[[^\]]+\]\]/g, "")})` : "";
+  send(t + ctx);
 }
 function handleGuideSpeech(t) {
   const s = t.toLowerCase().trim();
   if (!s) return listen();
   if (/^(стоп|выход|хватит|закончить|выйти)/.test(s)) return closeGuide();
-  if ($("#g-final").hidden === false) {
-    if (/заявк/.test(s)) return guideTicket();
-    return closeGuide();
+  if (guide.phase === "intro") {
+    if (YES.test(s)) return beginSteps();
+    if (NO.test(s)) { stopListening(); return speakThen("Хорошо. Если понадоблюсь — нажмите «Голосом» или задайте вопрос.", closeGuide); }
+    if (s.length < 6 || state.busy) return listen();
+    return askAgent(t);
   }
-  if (/^(дальше|готово|сделано|следующ|норма|в норме|да\b|ок|окей)/.test(s)) return mark("done");
+  if (guide.phase === "final") {
+    if (/заявк/.test(s) || YES.test(s)) return guideTicket();
+    if (NO.test(s)) return closeGuide();
+    return listen();
+  }
+  if (guide.expectValue) {
+    const m = readMeasure(t, guide.ranges);
+    if (m) return recordMeasure(m);
+  }
+  if (/^(дальше|готово|сделано|следующ|норма|в норме|да\b|ок|окей)/.test(s)) return mark("done", guide.expectValue ? "в норме (со слов механика)" : "");
   if (/^(назад|предыдущ)/.test(s)) { guide.i = Math.max(0, guide.i - 1); return showStep(); }
   if (/^(повтор|ещё раз|еще раз|не понял)/.test(s)) return showStep();
   if (/^(пропусти|пропуст)/.test(s)) return mark("skip");
   if (/(проблем|не в норме|отклонени|плохо|неисправ|износ|течь|больше нормы|меньше нормы)/.test(s)) return mark("issue", t.trim());
+  // механик назвал число на шаге без нормы в тексте — записываем как есть и идём дальше (это не вопрос агенту)
+  const bare = ruNum(s).replace(/(миллиметр\S*|мм|кпа|килопаскал\S*|бар|атмосфер\S*|градус\S*|сотых|десятых|целых|и)(?![а-яё])/g, " ")
+    .replace(/\s+/g, " ").trim();
+  if (!guide.expectValue && /^\d+(?:\s*[.,]\s*\d+|\s\d{1,3})?$/.test(bare)) {
+    const v = bare.replace(/\s*[.,]\s*|\s/, ",");
+    return mark("done", `намерено ${v}`, `Записал: ${v}.`);
+  }
+  if (guide.expectValue && !QUESTION.test(s) && s.length < 30) {
+    stopListening();
+    return speakThen("Не разобрал число. Скажите, например: ноль тридцать пять. Или впишите его на экране.", listen);
+  }
   if (s.length < 6 || state.busy) return listen();  // обрывок фразы или агент ещё отвечает
-  // всё остальное — вопрос агенту по этому шагу («какой ключ нужен?»)
-  guide.waitingAnswer = true;
-  $("#g-answer").hidden = false;
-  $("#g-answer").innerHTML = `<span class="spinner"></span> ${esc(t)}`;
-  send(`${t} (шаг: ${guide.steps[guide.i].replace(/\[\[[^\]]+\]\]/g, "")})`);
+  return askAgent(t);  // вопрос агенту по этому шагу («какой ключ нужен?»)
 }
 function listen() {
   if (!guide.active || !SR || guide.listening) return;
@@ -1188,7 +1421,15 @@ function stopListening() {
   const mic = $("#g-mic");
   if (mic) mic.classList.remove("rec");
 }
-$("#g-next").addEventListener("click", () => mark("done"));
+$("#btn-talk").addEventListener("click", startTalk);
+$("#g-yes").addEventListener("click", beginSteps);
+$("#g-no").addEventListener("click", closeGuide);
+$("#g-save").addEventListener("click", () => {  // замер с клавиатуры — когда в цеху шумно
+  const m = readMeasure($("#g-value").value, guide.ranges);
+  if (m) recordMeasure(m); else { $("#g-heard").textContent = "Впишите число, например 0,35"; $("#g-value").focus(); }
+});
+$("#g-value").addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); $("#g-save").click(); } });
+$("#g-next").addEventListener("click", () => mark("done", guide.expectValue ? "в норме (со слов механика)" : ""));
 $("#g-issue").addEventListener("click", () => { const note = prompt("Что нашли? (например: зазор 0,5 мм на 3-м цилиндре)") || ""; mark("issue", note); });
 $("#g-back").addEventListener("click", () => { guide.i = Math.max(0, guide.i - 1); showStep(); });
 $("#g-repeat").addEventListener("click", showStep);
