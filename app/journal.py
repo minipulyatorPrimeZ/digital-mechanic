@@ -13,6 +13,7 @@ import re
 
 from app import audit
 
+READY = ("Черновик заявки готов", "Заявка собрана")  # старый и новый текст ответа «заявка готова к отправке»
 KINDS = ("diagnose", "question", "inspection", "photo", "ticket_sent", "escalation")
 URG_RU = {"high": "высокий", "medium": "средний", "low": "низкий"}
 
@@ -39,7 +40,7 @@ def _entry(r: dict) -> dict | None:
         if q.startswith("Получить результат диагностики"):
             e["text"] = f"Разбор проверки {r.get('session_id') or ''}".strip()
         elif q.startswith("Создать заявку"):
-            e["text"] = "Черновик заявки на дефектовку"
+            e["text"] = "Заявка собрана, ждёт отправки"
             e["draft"] = True
         elif q.startswith("[Фото механика]"):
             e["text"] = "Вопрос по фото дефекта"
@@ -88,13 +89,13 @@ def summary(vehicle_id: str) -> dict | None:
     if not es:
         return None
     last = es[-1]
-    # типовой ответ «черновик заявки готов» — шум, если после него работа продолжилась
-    es = [e for e in es[:-1] if not (e.get("draft") and (e.get("answer") or "").startswith("Черновик заявки готов"))] + [last]
+    # типовой ответ «заявка собрана» — шум, если после него работа продолжилась
+    es = [e for e in es[:-1] if not (e.get("draft") and (e.get("answer") or "").startswith(READY))] + [last]
     if last["kind"] in ("question", "diagnose") and not last.get("draft"):
         stop = f"«{last['text']}»" + (f" — {last['answer']}" if last.get("answer") else "")
     elif last.get("draft"):
         ans = last.get("answer") or ""
-        stop = ans if ans and not ans.startswith("Черновик заявки готов") else "черновик заявки подготовлен, но не отправлен"
+        stop = ans if ans and not ans.startswith(READY) else "заявка собрана, но не отправлена в ТОиР"
     else:
         stop = last["text"]
     return {"entries": es, "last_ts": last["ts"], "last_when": _when(last["ts"]), "stopped_at": stop}

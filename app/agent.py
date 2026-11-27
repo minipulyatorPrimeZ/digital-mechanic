@@ -510,6 +510,10 @@ def _compact_history(chat: ChatSession) -> None:
             m["content"] = m["content"][:600] + "\n[…сокращено]"
 
 
+# заявку по требованию заказчика отправляет только механик — после того, как увидел её состав
+TICKET_READY = ("Заявка собрана — проверьте работы и запчасти. В ТОиР она уйдёт только после вашей кнопки "
+                "«Отправить в ТОиР».")
+
 _PROMPT_MARKERS = ("Правила (обязательны)", "Ссылка на страницу пишется так", "Экономь время механика",
                    "Инструменты:\n- get_diagnosis", "Стиль: по-русски, коротко")
 _CONFLICT_WORDS = re.compile(r"противореч|расхо[дж]|разноглас|не совпада", re.I)
@@ -631,9 +635,10 @@ def suggestions(chat: ChatSession) -> list[str]:
         return ["История проверок", "Какое давление масла должно быть?"]
     if a.applicability.get("status") == "absent":
         return ["Что могут означать такие признаки?", "История проверок"]
+    # порядок работы механика: сначала проверка узла по шагам («Веди меня»), потом заявка с результатами проверки
     if a.needs_inspection:
-        return ["Как проверить по шагам?", "Можно ли своим ходом перегнать машину на базу?"]
-    out = ["Можно ли своим ходом перегнать машину на базу?", "Как проверить по шагам?"]
+        return ["Веди меня по шагам", "Можно ли своим ходом перегнать машину на базу?"]
+    out = ["Веди меня по шагам", "Можно ли своим ходом перегнать машину на базу?"]
     if a.can_ticket and not tickets.tickets_for(chat.vehicle.vehicle_id, a.session_id):
         out.append("Создать заявку на дефектовку")
     return out
@@ -729,7 +734,7 @@ def _run_turn(chat, user_text, forced_tool, note) -> Iterator[dict]:
             return
         a = chat.current_assessment()
         if name == "create_ticket" and any(e["type"] == "ticket_draft" for e in events):
-            text = "Черновик заявки готов — проверьте состав и нажмите «Отправить в ТОиР»."
+            text = TICKET_READY
             chat.messages.append({"role": "assistant", "content": text})
             yield {"type": "message_done", "text": text, "verification": None, "sources": [], "suggestions": []}
             return
@@ -809,7 +814,7 @@ def _run_turn(chat, user_text, forced_tool, note) -> Iterator[dict]:
             yield from events
             chat.messages.append({"role": "tool", "tool_call_id": msg["id"], "content": content})
         if ticket_made:  # короткий ответ без лишнего запроса к модели
-            text = "Черновик заявки готов — проверьте состав и нажмите «Отправить в ТОиР»."
+            text = TICKET_READY
             chat.messages.append({"role": "assistant", "content": text})
             yield {"type": "message_done", "text": text, "verification": None, "sources": [],
                    "suggestions": []}

@@ -245,6 +245,9 @@ $("#chat-input").addEventListener("input", (e) => { e.target.style.height = "aut
 function send(text) {
   text = (text || "").trim();
   if (!text || !state.vehicle || state.busy) return;
+  // «веди меня» (подсказка или набрано) — пошаговое ведение по последнему ответу со шагами, без лишнего вопроса агенту
+  const g = /(веди|проведи)\s+меня|по\s+шагам|пошагово/i.test(text) && [...$$("#feed .guide-btn")].pop();
+  if (g) { $("#chat-input").value = ""; g.click(); return; }
   $("#chat-input").value = "";
   $("#chat-input").style.height = "auto";
   addEl(esc(text), "msg user");
@@ -471,7 +474,7 @@ function renderVerdict(ev) {
   }
   $(".v-raw pre", node).textContent = JSON.stringify(ev.raw, null, 2);
   if (a.needs_inspection) $(".v-actions", node).after(inspectRow(a));
-  else if (a.can_ticket && !ev.existing_ticket) $(".v-actions", node).after(ticketCta(a));
+  else if (a.can_ticket && !ev.existing_ticket) $(".v-actions", node).after(nextSteps(a));
   if (a.recommendation) $(".v-actions", node).after(recommendationBlock(a.recommendation));
   bindRefs(node);
   $(".speak", node).addEventListener("click", () => speak(verdictSpeech(a, ev)));
@@ -500,12 +503,32 @@ function recommendationBlock(text) {
   });
   return box;
 }
-function ticketCta(a) {
-  const btn = document.createElement("button");
-  btn.className = "primary v-cta";
-  btn.textContent = "📝 Создать заявку на дефектовку";
-  btn.addEventListener("click", () => requestTicket());
-  return btn;
+// Что делать дальше — порядок работы механика: сначала проверка узла по шагам (агент ведёт голосом и записывает,
+// что нашли), потом заявка на дефектовку с результатами проверки. Заявку можно и сразу — если узел уже проверен.
+function nextSteps(a) {
+  const box = document.createElement("div");
+  box.className = "v-next";
+  box.innerHTML = `<div class="vn-title">Что делать дальше</div>
+    <ol class="vn-list"><li>Проверьте узел по шагам: агент проведёт голосом и запишет, что вы нашли.</li>
+    <li>Оформите заявку на дефектовку с результатами проверки. В ТОиР она уйдёт только по вашей кнопке.</li></ol>
+    <div class="vn-btns"><button class="primary" data-guide>🎧 Проверить по шагам</button>
+    <button class="ghost v-cta">📝 Заявка на дефектовку</button></div>`;
+  $("[data-guide]", box).addEventListener("click", (e) => startGuideFromAnswer(e.currentTarget));
+  $(".v-cta", box).addEventListener("click", () => requestTicket());
+  return box;
+}
+// шаги проверки приходят в ответе агента — если он ещё пишется, ждём и запускаем ведение, как только шаги готовы
+async function startGuideFromAnswer(btn) {
+  const ready = () => [...$$("#feed .guide-btn")].pop();
+  if (!ready() && btn) { btn.disabled = true; btn.textContent = "⏳ Готовлю шаги проверки…"; }
+  let asked = false;  // в ответе нет шагов — один раз просим агента дать их по шагам
+  for (let i = 0; i < 180 && !ready(); i++) {
+    if (!state.busy && i > 2 && !asked) { asked = true; send("Как проверить узел по шагам?"); }
+    await new Promise((r) => setTimeout(r, 500));
+  }
+  if (btn) { btn.disabled = false; btn.textContent = "🎧 Проверить по шагам"; }
+  const g = ready();
+  if (g) g.click();
 }
 // Низкая уверенность ML: сначала осмотр узла на машине, механик отмечает результат (разъяснение заказчика)
 function inspectRow(a) {
@@ -579,7 +602,7 @@ function renderTicket(d) {
   const p = d.payload;
   const el = addEl("", "ticket");
   const refs = (d.ref_docs || []).map((r) => refChip(r.doc, r.page)).join(" ");
-  el.innerHTML = `<h4>📝 Заявка на дефектовку — черновик</h4>
+  el.innerHTML = `<h4>📝 Заявка на дефектовку — проверьте перед отправкой</h4>
     <dl>
       <dt>Машина</dt><dd>${esc(p.vehicle_id)} · ${esc(state.detail?.title || "")}</dd>
       <dt>Проверка</dt><dd>${esc(p.session_id)} · ${esc(p.anomaly_type)}</dd>
@@ -603,7 +626,7 @@ function renderTicket(d) {
     $("pre", el).textContent = JSON.stringify({ ...p, urgency }, null, 2);
   }));
   $("[data-cancel]", el).addEventListener("click", () => {
-    el.querySelector(".t-actions").innerHTML = `<span class="muted">Черновик отменён. Можно попросить агента изменить состав.</span>`;
+    el.querySelector(".t-actions").innerHTML = `<span class="muted">Заявка не отправлена. Можно попросить агента изменить состав.</span>`;
   });
   $("[data-send]", el).addEventListener("click", async (e) => {
     e.target.disabled = true;
@@ -914,10 +937,14 @@ function addGuideButton(bubble, text) {
   const steps = extractSteps(text);
   if (steps.length < 2) return;
   const b = document.createElement("button");
-  b.className = "ghost small guide-btn";
+  b.className = "primary guide-btn";
   b.textContent = `🎧 Веди меня по шагам (${steps.length})`;
   b.addEventListener("click", () => startGuide(steps));
-  bubble.appendChild(b);
+  // сразу под списком шагов, а не в конце ответа после источников: следующее действие механика — на виду
+  const key = (s) => s.replace(/\[\[[^\]]*\]\]|\*\*/g, "").replace(/\s+/g, " ").trim().slice(0, 18).toLowerCase();
+  const first = key(steps[0]);
+  const list = [...$$("ol", bubble)].find((ol) => ol.firstElementChild && key(ol.firstElementChild.textContent).startsWith(first.slice(0, 12)));
+  if (list) list.after(b); else bubble.appendChild(b);
 }
 // Текст для голоса: синтезатор читает символы буквально («слеш», «точка»), поэтому единицы, диапазоны и знаки —
 // словами, ссылки на страницы и значки — убираем (на экране они остаются). \b в JS не работает с кириллицей —

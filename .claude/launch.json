@@ -77,6 +77,15 @@
         "app/static"
       ],
       "port": 8010
+    },
+    {
+      "name": "app-review",
+      "runtimeExecutable": "D:\\AIKUZNICA\\.venv\\Scripts\\python.exe",
+      "runtimeArgs": [
+        "-c",
+        "import os; os.environ['RETRIEVAL_MODE']='bm25'; os.environ['VAR_DIR']='.tmp/var_review'; import uvicorn; uvicorn.run('app.main:app', host='127.0.0.1', port=8020)"
+      ],
+      "port": 8020
     }
   ]
 }
