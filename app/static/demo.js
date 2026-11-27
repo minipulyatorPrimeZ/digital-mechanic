@@ -45,8 +45,31 @@
     const ok = await waitFor(() => $(sel, root));
     if (ok) { const el = $(sel, root); scrollTo(el); await sleep(700); el.click(); }
   }
+  // &voice=1 — в ролике звучит вердикт голосом. Браузер даёт странице говорить только после настоящего клика
+  // человека, поэтому сначала кнопка «Начать демонстрацию»: её нажимают один раз в начале записи.
+  const withVoice = params.get("voice") === "1";
+  async function startGate() {
+    if (!withVoice) return;
+    const b = document.createElement("button");
+    b.className = "primary demo-start";
+    b.textContent = "▶ Начать демонстрацию";
+    document.body.appendChild(b);
+    await new Promise((r) => b.addEventListener("click", r, { once: true }));
+    b.remove();
+    if (typeof pickVoice === "function") pickVoice();
+  }
+  async function sayVerdict() {
+    if (!withVoice) return;
+    const b = $(".verdict .speak");
+    if (!b || b.hidden) return;
+    scrollTo($(".verdict"));
+    b.click();
+    await sleep(600);
+    await waitFor(() => !speechActive, 45000);
+  }
 
   async function run() {
+    await startGate();
     // согласие 152-ФЗ — часть продукта: показываем и подтверждаем
     if (!$("#consent-sheet").hidden) {
       await say("При первом входе — согласие на обработку персональных данных (152-ФЗ)", 1540);
@@ -61,6 +84,7 @@
     await typeAndSend("Проверь машину В418НК98", true);
     await waitFor(() => $(".verdict"));
     await say("Вердикт считает код: узел подсвечен на схеме двигателя, приоритет «высокий» — оценка растёт от проверки к проверке", 2450);
+    await sayVerdict();
     await idle();
     await say("Агент объясняет по руководствам двигателя этой машины. Каждая цифра — со ссылкой на документ и страницу PDF", 2100);
     // руководство показываем небольшим фрагментом со ссылкой на страницу — целые страницы в ролик не берём
@@ -145,11 +169,13 @@
   }
   // ролик до 60 секунд одним дублем: без учёта ожидания модели (его при монтаже можно ускорить) — около 30 секунд
   async function runShort() {
+    await startGate();
     if (!$("#consent-sheet").hidden) { $("#consent-box").click(); await sleep(300); $("#consent-ok").click(); }
     await say("<b>Цифровой механик</b>: проверка двигателя → объяснение по руководству → заявка в ТОиР", 1500);
     await typeAndSend("Проверь машину В418НК98", true);
     await waitFor(() => $(".verdict"));
     await say("Вердикт считает код: узел на схеме двигателя, приоритет с обоснованием", 1600);
+    await sayVerdict();
     await idle();
     const crop = lastBot() && $(".crops figure", lastBot());
     if (crop) scrollTo(crop);

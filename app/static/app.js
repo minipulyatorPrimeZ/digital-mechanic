@@ -988,17 +988,20 @@ function utter(text) {
 // действиями. Каждая фраза — отдельно, после точки пауза ~0,4 с, после двоеточия короче. Новая речь или остановка
 // прерывает старую: оставшиеся фразы не дочитываются.
 let speechToken = 0;
+let speechActive = false;  // идёт речь (между фразами — тоже): автопилот видео ждёт её окончания
 function stopSpeech() {
   speechToken += 1;
+  speechActive = false;
   try { speechSynthesis.cancel(); } catch { /* нет синтеза */ }
 }
 function speakChunks(text, after) {
   stopSpeech();
   const token = speechToken;
   const parts = sayable(text).split(/(?<=[.!?;:])\s+/).map((s) => s.trim()).filter(Boolean);
+  speechActive = parts.length > 0;
   const next = (i) => {
     if (token !== speechToken) return;
-    if (i >= parts.length) { if (after) after(); return; }
+    if (i >= parts.length) { speechActive = false; if (after) after(); return; }
     const u = utter(parts[i]);
     u.onend = () => setTimeout(() => next(i + 1), /:$/.test(parts[i]) ? 220 : 420);
     u.onerror = (e) => { if (e.error !== "interrupted" && e.error !== "canceled") next(i + 1); };
