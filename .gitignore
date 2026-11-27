@@ -23,6 +23,7 @@ kb/index/
 
 # Рабочие заметки
 brief_record.txt
+QA_brief.txt
 TZ.txt
 
 # Состояние работающего приложения: заявки, кэш LLM, логи
