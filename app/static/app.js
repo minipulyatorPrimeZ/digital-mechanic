@@ -544,9 +544,7 @@ function engineSchema(a) {
 function speak(text) {
   try {
     speechSynthesis.cancel();
-    const u = new SpeechSynthesisUtterance(text);
-    u.lang = "ru-RU";
-    speechSynthesis.speak(u);
+    speechSynthesis.speak(utter(text));
   } catch { /* нет синтеза речи */ }
 }
 
@@ -890,24 +888,76 @@ function addGuideButton(bubble, text) {
   b.addEventListener("click", () => startGuide(steps));
   bubble.appendChild(b);
 }
+// Текст для голоса: синтезатор читает символы буквально («слеш», «точка»), поэтому единицы, диапазоны и знаки —
+// словами, ссылки на страницы и значки — убираем (на экране они остаются). \b в JS не работает с кириллицей —
+// границы слов через (?<![А-Яа-яЁё]) / (?![А-Яа-яЁё]).
+const CYR = "А-Яа-яЁё";
+const W = (s) => new RegExp(`(?<![${CYR}A-Za-z])${s}(?![${CYR}A-Za-z])`, "g");
 function sayable(t) {
-  return t.replace(/\[\[[a-z0-9_]+:\d+\]\]/g, "").replace(/\*\*/g, "")
-    .replace(/(\d+(?:[.,]\d+)?)\s*(?:–|-|…|\.\.\.)\s*(\d+(?:[.,]\d+)?)/g, "от $1 до $2")
-    .replace(/Н·м|Н·м|Н м/g, " ньютон-метров").replace(/кгс·м/g, " килограмм-сила-метров").replace(/\bмм\b/g, " миллиметров")
-    .replace(/°\s?C|°С/g, " градусов").replace(/МПа/g, " мегапаскаль").replace(/кПа/g, " килопаскаль")
-    .replace(/мин-1|мин⁻¹|об\/мин/g, " оборотов в минуту");
+  return (t || "")
+    .replace(/\[\[[a-z0-9_]+:\d+\]\]/g, "").replace(/📄[^\n]*?с\.\s*\d+/g, "")
+    .replace(/[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}\u{2B00}-\u{2BFF}\u{FE0F}]/gu, "")
+    .replace(/\*\*|__|`|^#+\s*/gm, "")
+    // диапазоны: «400–700», «0,25-0,30», «80…100» → «от … до …» (номера деталей вида 236-1003210 не трогаем)
+    .replace(/(?<![\d-])(\d{1,4}(?:[.,]\d+)?)\s*(?:–|—|-|…|\.\.\.)\s*(\d{1,4}(?:[.,]\d+)?)(?![\d-])/g, "от $1 до $2")
+    .replace(/кгс\s*\/\s*см\s*(?:2|²)/g, " килограмм-сил на квадратный сантиметр")
+    .replace(/кгс\s*[·*.]?\s*м(?![мА-Яа-яЁё])/g, " килограмм-сила-метров")
+    .replace(/(?<![А-Яа-яЁёA-Za-z])Н\s*[·*.]?\s*м(?![мА-Яа-яЁё])/g, " ньютон-метров")
+    .replace(/об\s*\/\s*мин|мин\s*[-–⁻]\s*[1¹]/g, " оборотов в минуту")
+    .replace(W("МПа"), " мегапаскалей").replace(W("кПа"), " килопаскалей").replace(W("мм"), " миллиметров")
+    .replace(/[°º]\s*[CС]/g, " градусов").replace(/[°º]/g, " градусов")
+    .replace(/±/g, " плюс-минус ").replace(/≥/g, " не менее ").replace(/≤/g, " не более ").replace(/≈|~/g, " около ")
+    .replace(/×/g, " на ").replace(/№\s*/g, "номер ").replace(/Ø\s*/g, "диаметр ")
+    .replace(/S\s*ВН\s*=\s*(\d+)/g, "шестигранник на $1").replace(/S\s*=\s*(\d+)/g, "ключ на $1")
+    .replace(/(ключ[а-яё]*)\s*\(ключ на/g, "$1 (на")
+    .replace(/(?<![А-Яа-яЁё])по\s+РЭ(?![А-Яа-яЁё])/g, "по руководству по эксплуатации")
+    .replace(/(?<![А-Яа-яЁё])по\s+РК(?![А-Яа-яЁё])/g, "по руководству по ремонту")
+    .replace(/(?<![А-Яа-яЁё])в\s+РЭ(?![А-Яа-яЁё])/g, "в руководстве по эксплуатации")
+    .replace(/(?<![А-Яа-яЁё])в\s+РК(?![А-Яа-яЁё])/g, "в руководстве по ремонту")
+    .replace(W("РЭ"), "руководство по эксплуатации").replace(W("РК"), "руководство по ремонту")
+    .replace(W("ВМТ"), "верхняя мёртвая точка").replace(W("стр\\."), "страница")
+    .replace(/»\s*\/\s*«/g, "» и «").replace(/\s*\/\s*/g, " или ")
+    .replace(/\s+—\s+/g, ", ").replace(/·/g, " ").replace(/[ \t]{2,}/g, " ").replace(/\s+([.,;:!?)])/g, "$1").trim();
+}
+// Голос: лучший из доступных русских — естественные (Edge: Svetlana, Dmitry), затем Google; выбор механика важнее
+let ttsVoice = null;
+function ruVoices() {
+  return ("speechSynthesis" in window ? speechSynthesis.getVoices() : []).filter((v) => /^ru/i.test(v.lang));
+}
+function pickVoice() {
+  const saved = store.get("tts_voice", "");
+  const score = (v) => (v.name === saved ? 100 : 0) + (/natural|neural/i.test(v.name) ? 8 : 0) + (/online/i.test(v.name) ? 4 : 0)
+    + (/google/i.test(v.name) ? 3 : 0) + (/svetlana|dariya|dmitry|milena|yuri/i.test(v.name) ? 2 : 0) - (/irina|pavel/i.test(v.name) ? 2 : 0);
+  ttsVoice = ruVoices().sort((a, b) => score(b) - score(a))[0] || null;
+}
+function utter(text) {
+  const u = new SpeechSynthesisUtterance(sayable(text));
+  u.lang = "ru-RU";
+  if (!ttsVoice) pickVoice();
+  if (ttsVoice) u.voice = ttsVoice;
+  return u;
 }
 function speakThen(text, after) {
   if (!("speechSynthesis" in window)) { after && after(); return; }
   stopListening();
   speechSynthesis.cancel();
-  const u = new SpeechSynthesisUtterance(sayable(text));
-  u.lang = "ru-RU";
+  const u = utter(text);
   u.onend = () => after && after();
   u.onerror = () => after && after();
   speechSynthesis.speak(u);
 }
+// Шаг голосового ведения — действием, как говорит наставник: «Уровень масла по меткам…» → «Проверьте: уровень масла
+// по меткам…». Глагол в начале («Проверьте», «Снять», «Убедиться») и условия («Если…», «После…») не трогаем.
+function asAction(s) {
+  const t = s.replace(/^\s*\*\*([^*]+)\*\*\s*[:—-]?\s*/, "$1: ").trim();
+  const words = (t.match(/[А-Яа-яЁё-]+/g) || []).slice(0, 4);
+  const first = words[0] || "";
+  if (!first || words.some((w) => /(те|тесь|ть|ться|чь)$/i.test(w))
+      || /^(если|при|после|перед|до|в|во|на|с|со|по|для|когда|затем|далее|не|нельзя)$/i.test(first)) return t;
+  return "Проверьте: " + (/^[А-ЯЁ][а-яё]/.test(t) ? t.charAt(0).toLowerCase() + t.slice(1) : t);
+}
 function startGuide(steps) {
+  steps = steps.map(asAction);
   Object.assign(guide, { active: true, steps, i: 0, results: steps.map(() => ({ status: "", note: "" })), waitingAnswer: false });
   $("#guide").hidden = false;
   showStep();
@@ -1129,7 +1179,25 @@ function renderStyle() {
   $("#btn-style").classList.toggle("custom", custom);
   $("#btn-style").textContent = state.style.lang !== "ru" ? "⚙️ " + state.style.lang.toUpperCase() : "⚙️";
 }
-$("#btn-style").addEventListener("click", () => { renderStyle(); openSheet("#style-sheet"); });
+$("#btn-style").addEventListener("click", () => { renderStyle(); renderVoices(); openSheet("#style-sheet"); });
+// выбор голоса озвучки: список русских голосов браузера, лучший выбран сам; выбор механика запоминается
+function renderVoices() {
+  const vs = ruVoices();
+  $("#voice-group").hidden = !vs.length;
+  if (!ttsVoice) pickVoice();
+  $("#tts-voice").innerHTML = vs.map((v) => `<option value="${esc(v.name)}"${ttsVoice && v.name === ttsVoice.name ? " selected" : ""}>`
+    + `${esc(v.name.replace(/^Microsoft\s+|\s*-\s*Russian.*$|\s*\(Russia\)/g, ""))}</option>`).join("");
+}
+if ("speechSynthesis" in window) {
+  pickVoice();
+  speechSynthesis.addEventListener("voiceschanged", () => { pickVoice(); if (!$("#style-sheet").hidden) renderVoices(); });
+}
+$("#tts-voice").addEventListener("change", (e) => {
+  store.set("tts_voice", e.target.value);
+  pickVoice();
+  speak("Голос выбран.");
+});
+$("#tts-test").addEventListener("click", () => speak("Шаг один. Проверьте уровень масла по меткам «В»/«Н», не раньше чем через 5 минут после остановки. Давление масла 400–700 кПа (4–7 кгс/см²)."));
 $$("#style-sheet .seg").forEach((seg) => seg.addEventListener("click", (e) => {
   const b = e.target.closest("button");
   if (!b) return;

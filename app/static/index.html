@@ -11,7 +11,7 @@
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-title" content="Механик">
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
-  <link rel="stylesheet" href="/static/style.css?v=41">
+  <link rel="stylesheet" href="/static/style.css?v=42">
 </head>
 <body>
   <header class="top">
@@ -176,6 +176,9 @@
         </div></div>
       <p class="muted st-note">Ссылки на страницы, числа и артикулы не переводятся — их по-прежнему сверяет код.
         Карточка вердикта и руководства — на русском, перевод ответа — машинный.</p>
+      <div class="st-group" id="voice-group" hidden><div class="muted">Голос озвучки</div>
+        <div class="voice-row"><select id="tts-voice"></select><button class="ghost small" id="tts-test" type="button">▶ Прослушать</button></div>
+        <p class="muted st-note">Естественнее всего звучат голоса Microsoft Edge (Svetlana, Dmitry), в Chrome — «Google русский».</p></div>
     </div>
   </div>
 
@@ -220,7 +223,7 @@
     </div>
   </template>
 
-  <script src="/static/app.js?v=41"></script>
-  <script src="/static/demo.js?v=41"></script>
+  <script src="/static/app.js?v=42"></script>
+  <script src="/static/demo.js?v=42"></script>
 </body>
 </html>
