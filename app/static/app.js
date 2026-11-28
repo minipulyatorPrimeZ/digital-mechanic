@@ -1305,6 +1305,7 @@ function askDecide(say, screen = "") {
   guide.decide = true;
   $("#g-steps").hidden = true;
   $("#g-decide").hidden = false;
+  $("#g-progress").innerHTML = guide.results.map((r) => `<span class="${r.status}"></span>`).join("");  // отклонение — красным
   if (say) $("#g-heard").textContent = "📝 " + (screen || say);
   $("#g-hint").textContent = "Скажите «дальше» — продолжим проверку, «заканчиваем» — подведу итог для заявки.";
   speakThen(`${say || "Записал как отклонение."} Проверяем дальше или заканчиваем?`, listen);
