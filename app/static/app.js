@@ -1022,9 +1022,11 @@ function utter(text) {
 // прерывает старую: оставшиеся фразы не дочитываются.
 let speechToken = 0;
 let speechActive = false;  // идёт речь (между фразами — тоже): автопилот видео ждёт её окончания
+let speechNow = "";  // фраза, которая звучит сейчас: автопилот дослушивает начало шага, прежде чем нажать «Готово»
 function stopSpeech() {
   speechToken += 1;
   speechActive = false;
+  speechNow = "";
   try { speechSynthesis.cancel(); } catch { /* нет синтеза */ }
 }
 function speakChunks(text, after) {
@@ -1034,7 +1036,8 @@ function speakChunks(text, after) {
   speechActive = parts.length > 0;
   const next = (i) => {
     if (token !== speechToken) return;
-    if (i >= parts.length) { speechActive = false; if (after) after(); return; }
+    if (i >= parts.length) { speechActive = false; speechNow = ""; if (after) after(); return; }
+    speechNow = parts[i];
     const u = utter(parts[i]);
     u.onend = () => setTimeout(() => next(i + 1), /:$/.test(parts[i]) ? 220 : 420);
     u.onerror = (e) => { if (e.error !== "interrupted" && e.error !== "canceled") next(i + 1); };
@@ -1102,11 +1105,12 @@ function talkIntro(a) {
     low: "Машина может работать, узел проверим на следующей проверке." }[a.urgency];
   if (urg) parts.push(urg);
   if (rising && a.urgency !== "high") parts.push("Оценка растёт от проверки к проверке.");
-  if (a.risk) parts.push(`Чем грозит: ${low(a.risk).replace(/\.\s*$/, "")}.`);
   if (a.needs_rerecord) parts.push("Уверенность диагностики низкая: лучше повторить запись. Если перезаписать нельзя, проверим узел на машине.");
   else if (a.needs_inspection) parts.push("Уверенность диагностики снижена, поэтому сначала проверим узел на машине, а вы скажете, подтвердилось ли.");
   return parts.join(" ");
 }
+// чем грозит — на экране под рассказом (вслух хватает срочности: рассказ и так длинный для слуха)
+const talkRisk = (a) => (a.risk ? `Чем грозит (оценка системы): ${a.risk.replace(/\.\s*$/, "")}.` : "");
 function openTalk(a) {
   stopSpeech();
   stopListening();
@@ -1118,7 +1122,7 @@ function openTalk(a) {
   $("#guide").hidden = false;
   $("#g-count").textContent = "🎧 Голосом";
   $("#g-progress").innerHTML = "";
-  $("#g-text").textContent = intro + ask;
+  $("#g-text").textContent = intro + (canGuide && talkRisk(a) ? " " + talkRisk(a) : "") + ask;
   $("#g-heard").textContent = "";
   $("#g-answer").hidden = true;
   $("#g-measure").hidden = true;
@@ -1387,7 +1391,7 @@ async function guideTicket() {
   // агент ещё дописывает ответ — заявку соберём, как только освободится (иначе кнопка молча не сработает)
   for (let i = 0; i < 120 && state.busy; i++) await new Promise((r) => setTimeout(r, 500));
   requestTicket(note);
-  speak("Собираю заявку с результатами осмотра. Проверьте её на экране и нажмите «Отправить в ТОиР».");
+  speak("Заявка с результатами — на экране. Проверьте и нажмите «Отправить в ТОиР».");
 }
 function currentAssessmentHint() { return state.lastAssessment || null; }
 function guideHearAnswer(text) {

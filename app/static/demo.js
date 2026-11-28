@@ -114,9 +114,10 @@
         await say("Шаг с замером: агент спрашивает число и сверяет с нормой из руководства", 1500);
         await mechanicSays(overNorm(guide.ranges[0]));
       } else {
-        // шаги до замера механик уже сделал (крышки сняты) — жмёт «Готово», не дослушивая
-        await say("Шаг за шагом: «готово» голосом или кнопкой", 1200);
-        await sleep(2400);
+        // шаги до замера механик уже сделал (крышки сняты): слышит «Шаг первый» и начало — и жмёт «Готово»
+        await waitFor(() => /^Шаг\s/.test(speechNow) || !speechActive || guide.i !== shown, 30000);
+        await waitFor(() => !/^Шаг\s/.test(speechNow) || guide.i !== shown, 10000);
+        await say("Шаг за шагом: «готово» голосом или кнопкой", 2600);
         if (guide.active && guide.i === shown && !guide.decide) await click("#g-next");
       }
     }
@@ -129,6 +130,7 @@
     await idle();
     scrollTo($(".ticket"));
     await say("В заявке — результаты проверки по шагам. В ТОиР её отправляет только механик, кнопкой", 1750);
+    await waitFor(() => !speechActive, 12000);  // агент договаривает «…нажмите «Отправить в ТОиР»» — механик жмёт
     await click(".ticket [data-send]");
     await waitFor(() => $(".ticket .t-ok"));
     await say("Заявка зарегистрирована в ТОиР", 1750);
