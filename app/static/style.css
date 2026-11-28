@@ -413,3 +413,21 @@ button.link { background: none; border: 0; padding: 0; color: var(--primary); fo
 .g-measure { display: flex; gap: 8px; margin: 10px 0; }
 .g-measure input { flex: 1; min-width: 0; font-size: 1.15rem; padding: 12px; border-radius: 12px; border: 1px solid var(--line); background: var(--card); color: var(--ink); }
 #g-ask button { flex: 1 1 auto; }
+
+/* автопилот видео: панель «Сейчас показываем» слева (на узком экране — не показываем, там хватает титров) */
+.demo-side { position: fixed; left: 16px; top: 50%; transform: translateY(-50%); z-index: 85; width: 260px; display: none;
+  background: rgba(10, 20, 35, .92); color: #fff; border-radius: 12px; padding: 12px 14px; box-shadow: 0 6px 24px rgba(0,0,0,.35);
+  font-size: .9rem; line-height: 1.3; pointer-events: none; }
+@media (min-width: 1100px) { .demo-side.on { display: block; } }
+.demo-side .ds-title { font-weight: 700; margin-bottom: 8px; opacity: .8; text-transform: uppercase; font-size: .75rem; letter-spacing: .04em; }
+.demo-side .ds-item { padding: 5px 8px; border-radius: 8px; opacity: .55; }
+.demo-side .ds-item.done { opacity: .75; }
+.demo-side .ds-item.done::before { content: "✓ "; }
+.demo-side .ds-item.cur { opacity: 1; background: var(--primary, #2b6de8); font-weight: 600; }
+.demo-side .ds-item.cur::before { content: "▶ "; }
+/* стрелка к кнопке, которую нажимает автопилот */
+.demo-arrow { position: fixed; z-index: 95; font-size: 34px; line-height: 36px; color: #ffcc00; opacity: 0; pointer-events: none;
+  text-shadow: 0 0 6px rgba(0,0,0,.6); transition: opacity .2s; }
+.demo-arrow.on { opacity: 1; animation: demo-nudge .5s ease-in-out infinite alternate; }
+@keyframes demo-nudge { from { transform: translateX(-6px); } to { transform: translateX(2px); } }
+.demo-target { outline: 3px solid #ffcc00 !important; outline-offset: 2px; }

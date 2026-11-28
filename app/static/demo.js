@@ -27,8 +27,45 @@
     return false;
   }
   const idle = async () => { await sleep(400); await waitFor(() => !state.busy); await sleep(500); };
+  // панель «Сейчас показываем»: этапы ролика, текущий подсвечен (этап узнаём по началу титра)
+  const STAGES = [
+    [/^С1\./, "С1. Отклонение: вердикт и объяснение со ссылками"],
+    [/^Голосом:/, "С1. Голосом: рассказ, шаги, замер"],
+    [/^(В заявке|Заявку собирает)/, "С1. Заявка в ТОиР — кнопкой механика"],
+    [/^С2\./, "С2. Диалог по руководству"],
+    [/^Низкая уверенность/, "Низкая уверенность ML → осмотр"],
+    [/^С3\./, "С3. Сбой записи — без выводов"],
+    [/^Длящийся ремонт/, "Длящийся ремонт: агент помнит"],
+    [/^(С4\.|Журнал:)/, "С4. Главный механик и журнал"],
+  ];
+  const side = document.createElement("div");
+  side.className = "demo-side";
+  side.innerHTML = `<div class="ds-title">Сейчас показываем</div>`
+    + STAGES.map(([, t]) => `<div class="ds-item">${t}</div>`).join("");
+  document.body.appendChild(side);
+  function markStage(text) {
+    const plain = text.replace(/<[^>]+>/g, "");
+    const i = STAGES.findIndex(([re]) => re.test(plain));
+    if (i < 0) return;
+    side.classList.add("on");
+    $$(".ds-item", side).forEach((el, k) => { el.classList.toggle("cur", k === i); el.classList.toggle("done", k < i); });
+  }
+  // стрелка к кнопке, которую сейчас нажмёт автопилот
+  const arrow = document.createElement("div");
+  arrow.className = "demo-arrow";
+  arrow.textContent = "➜";
+  document.body.appendChild(arrow);
+  function pointAt(el) {
+    const r = el.getBoundingClientRect();
+    arrow.style.left = Math.max(4, r.left - 44) + "px";
+    arrow.style.top = (r.top + r.height / 2 - 18) + "px";
+    arrow.classList.add("on");
+    el.classList.add("demo-target");
+    setTimeout(() => { arrow.classList.remove("on"); el.classList.remove("demo-target"); }, 1400);
+  }
   async function say(text, ms = 2600) {
     if (stopped) throw new Error("stopped");
+    markStage(text);
     cap.innerHTML = text;
     cap.classList.add("on");
     await sleep(ms);
@@ -45,7 +82,7 @@
   function scrollTo(el) { if (el) el.scrollIntoView({ behavior: "smooth", block: "center" }); }
   async function click(sel, root = document) {
     const ok = await waitFor(() => $(sel, root));
-    if (ok) { const el = $(sel, root); scrollTo(el); await sleep(700); el.click(); }
+    if (ok) { const el = $(sel, root); scrollTo(el); await sleep(500); pointAt(el); await sleep(700); el.click(); }
   }
   // &voice=1 — в ролике звучит вердикт голосом. Браузер даёт странице говорить только после настоящего клика
   // человека, поэтому сначала кнопка «Начать демонстрацию»: её нажимают один раз в начале записи.
