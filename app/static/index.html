@@ -11,7 +11,7 @@
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-title" content="Механик">
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
-  <link rel="stylesheet" href="/static/style.css?v=53">
+  <link rel="stylesheet" href="/static/style.css?v=54">
 </head>
 <body>
   <header class="top">
@@ -153,8 +153,12 @@
       <button class="ghost g-issue" id="g-issue">⚠ Проблема</button>
       <button class="primary" id="g-next">✅ Готово</button>
     </div>
+    <div class="g-btns" id="g-decide" hidden>
+      <button class="primary" id="g-cont">▶ Проверяем дальше</button>
+      <button class="ghost" id="g-stop">🏁 Заканчиваем</button>
+    </div>
     <div class="g-btns" id="g-final" hidden>
-      <button class="primary" id="g-ticket">📝 Заявка с результатами осмотра</button>
+      <button class="primary" id="g-ticket">📝 Заявка в ТОиР с результатами</button>
       <button class="ghost" id="g-done">Закрыть</button>
     </div>
     <div class="g-hint muted" id="g-hint">Говорите: «готово», «дальше», «назад», «повтори», «проблема: зазор 0,5…», «стоп» —
@@ -234,7 +238,7 @@
     </div>
   </template>
 
-  <script src="/static/app.js?v=53"></script>
-  <script src="/static/demo.js?v=53"></script>
+  <script src="/static/app.js?v=54"></script>
+  <script src="/static/demo.js?v=54"></script>
 </body>
 </html>

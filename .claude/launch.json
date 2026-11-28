@@ -83,9 +83,25 @@
       "runtimeExecutable": "D:\\AIKUZNICA\\.venv\\Scripts\\python.exe",
       "runtimeArgs": [
         "-c",
-        "import os; os.environ['RETRIEVAL_MODE']='bm25'; os.environ['VAR_DIR']='.tmp/var_review'; import uvicorn; uvicorn.run('app.main:app', host='127.0.0.1', port=8020)"
+        "import os; os.environ['RETRIEVAL_MODE']='bm25'; os.environ['VAR_DIR']='.tmp/var_review'; os.environ['MOCK_TOIR_URL']='http://127.0.0.1:8012'; import uvicorn; uvicorn.run('app.main:app', host='127.0.0.1', port=8020)"
       ],
       "port": 8020
+    },
+    {
+      "name": "toir-review",
+      "runtimeExecutable": "D:\\AIKUZNICA\\.venv\\Scripts\\python.exe",
+      "runtimeArgs": [
+        "-m",
+        "uvicorn",
+        "mock_toir.app:app",
+        "--host",
+        "127.0.0.1",
+        "--port",
+        "8012",
+        "--app-dir",
+        "mocks/neurodvs"
+      ],
+      "port": 8012
     }
   ]
 }
