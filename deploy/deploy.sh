@@ -20,7 +20,7 @@ echo "== код: последний коммит $(git log --oneline -1)"
 git archive --format=tar.gz -o "$OUT/app.tar.gz" HEAD
 
 echo "== база знаний"
-.venv/Scripts/python scripts/pack_kb.py "$OUT/kb_data.zip"
+.venv/Scripts/python -X utf8 scripts/pack_kb.py "$OUT/kb_data.zip"
 
 echo "== .env стенда"
 FILES=("$OUT/app.tar.gz" "$OUT/kb_data.zip" "$OUT/stand.env" deploy/setup_server.sh)
